@@ -365,9 +365,18 @@ Deno.serve(async (req) => {
       };
       let copied = 0, remaining = 0, failed = 0;
       const errors: string[] = [];
-      for (const b of buckets || []) {
+      // Caller-supplied items (from the scheduled job's own database lookup) avoid
+      // listing every bucket, which exceeds worker compute on large buckets.
+      const items: { bucket: string; path: string; mimetype?: string }[] = Array.isArray(params.items) ? params.items : [];
+      const groups = items.length
+        ? Object.entries(items.reduce((m: Record<string, any[]>, it) => {
+            if (it?.bucket && it?.path && !have.has(`${it.bucket}/${it.path}`)) (m[it.bucket] ||= []).push({ path: it.path, metadata: { mimetype: it.mimetype } });
+            return m;
+          }, {})).map(([name, objs]) => ({ name, objs }))
+        : (buckets || []).map((b: any) => ({ name: b.name, objs: null as any[] | null }));
+      for (const b of groups) {
         if (skipBuckets.has(b.name)) continue;
-        const pending = (await listAll(b.name)).filter((o) => !have.has(`${b.name}/${o.path}`));
+        const pending = (b.objs ?? (await listAll(b.name))).filter((o: any) => !have.has(`${b.name}/${o.path}`));
         for (const obj of pending) {
           if (copied + failed >= maxFiles) { remaining++; continue; }
           try {

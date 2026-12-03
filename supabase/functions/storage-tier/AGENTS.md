@@ -1,1 +1,2 @@
 - Storage files are mirrored to Drive (storage-tier `mirror`, cold_storage_registry) without deleting Cloud copies; resolveStorageUrl prefers the Cloud copy and falls back to Drive, and private Drive fetches require a signed-in user — lets a backend restored from the same data show every file.
+- Scheduled mirror passes pending storage.objects rows as `items` (selected in SQL); listing every bucket inside the worker exceeds compute limits on large buckets.
