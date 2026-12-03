@@ -82,16 +82,15 @@ export async function resolveStorageUrl(bucket: string, pathOrUrl: string): Prom
   bucket = source.bucket;
   const path = source.path.replace(/^\/+/, "");
 
-  if (await isOffloaded(bucket, path)) {
-    return PUBLIC_BUCKETS.has(bucket) ? getColdStorageFetchUrl(bucket, path) : getPrivateColdStorageUrl(bucket, path);
-  }
-
   if (PUBLIC_BUCKETS.has(bucket)) {
-    // ถ้าไฟล์ถูกย้ายไปเก็บที่ Google Drive แล้ว ให้สตรีมจาก cold storage แทน
+    // Cloud copy first; Drive copy (mirrored or offloaded) only when Cloud no longer has it.
     const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-    return data?.publicUrl || pathOrUrl;
+    if (!(await isOffloaded(bucket, path))) return data?.publicUrl || pathOrUrl;
+    const head = data?.publicUrl ? await fetch(data.publicUrl, { method: "HEAD" }).catch(() => null) : null;
+    return head?.ok ? data.publicUrl : getColdStorageFetchUrl(bucket, path);
   }
 
+  // Private: signed Cloud URL first, falling back to the registered Drive copy.
   return createStorageSignedUrl(bucket, path);
 }
 

@@ -26,12 +26,20 @@ it('never fetches an unregistered missing homework file from Drive', async () =>
   expect(mocks.cold).not.toHaveBeenCalled();
 });
 
-it('opens a registered Drive copy instead of signing a deleted Cloud object', async () => {
+it('opens the registered Drive copy when the Cloud object is gone', async () => {
   mocks.registry.mockResolvedValue({ data: { drive_file_id: 'verified-copy' }, error: null });
   const { resolveStorageUrl } = await import('../storageUrl');
   expect(await resolveStorageUrl('homework-files', 'submissions/archived.jpg')).toBe('blob:verified-drive-file');
   expect(mocks.cold).toHaveBeenCalledWith('homework-files', 'submissions/archived.jpg');
-  expect(mocks.sign).not.toHaveBeenCalled();
+  expect(mocks.sign).toHaveBeenCalled();
+});
+
+it('keeps using the Cloud copy while a mirrored Drive copy also exists', async () => {
+  mocks.registry.mockResolvedValue({ data: { drive_file_id: 'mirror' }, error: null });
+  mocks.sign.mockResolvedValue({ data: { signedUrl: 'https://backend.example/cloud' }, error: null });
+  const { resolveStorageUrl } = await import('../storageUrl');
+  expect(await resolveStorageUrl('homework-files', 'submissions/both.jpg')).toBe('https://backend.example/cloud');
+  expect(mocks.cold).not.toHaveBeenCalled();
 });
 
 it('propagates registry outages without treating them as absent archives', async () => {

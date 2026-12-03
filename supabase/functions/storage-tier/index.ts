@@ -38,7 +38,11 @@ Deno.serve(async (req) => {
     }
 
     const publicBuckets = new Set(["app-downloads", "cms-images", "cms-logos", "garbage-images", "line-richmenu", "padlet-media", "pdf-templates", "print-templates", "certificate-assets"]);
-    if (action !== "fetch" || !publicBuckets.has(String(params.bucket || "")) || params.id) {
+    if (action === "fetch" && !publicBuckets.has(String(params.bucket || "")) && !params.id) {
+      const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+      const { data: who } = token ? await supabaseAdmin.auth.getUser(token) : { data: { user: null } };
+      if (!who?.user) return json({ error: "Sign-in required" }, 401);
+    } else if (action !== "fetch" || !publicBuckets.has(String(params.bucket || "")) || params.id) {
       const denied = await requireCronOrAdmin(req, corsHeaders);
       if (denied) return denied;
     }
@@ -335,6 +339,62 @@ Deno.serve(async (req) => {
     // -------------------------------------------------------------
     // 3. ACTION: OFFLOAD (Download Supabase -> Upload Drive -> Save Registry -> Remove Supabase)
     // -------------------------------------------------------------
+    // MIRROR: copy every Cloud file to Drive (verified, registered) without deleting it,
+    // so another backend restored from the same data can stream files from Drive.
+    if (action === "mirror") {
+      const maxFiles = Math.min(Number(params.max_files) || 40, 200);
+      const skipBuckets = new Set<string>(params.skip_buckets || []);
+      const { data: buckets = [] } = await supabaseAdmin.storage.listBuckets();
+      const { data: done = [], error: doneErr } = await supabaseAdmin.from("cold_storage_registry").select("bucket_name,file_path").limit(100000);
+      if (doneErr) throw new Error(`Registry read failed: ${doneErr.message}`);
+      const have = new Set((done || []).map((r: any) => `${r.bucket_name}/${r.file_path}`));
+      const listAll = async (bucket: string, prefix = "", depth = 0): Promise<any[]> => {
+        if (depth > 6) throw new Error(`Folder depth exceeded in ${bucket}`);
+        const out: any[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const { data = [], error } = await supabaseAdmin.storage.from(bucket).list(prefix, { limit: 1000, offset });
+          if (error) throw new Error(`Listing ${bucket}/${prefix} failed: ${error.message}`);
+          for (const o of data || []) {
+            const path = prefix ? `${prefix}/${o.name}` : o.name;
+            if (o.id) out.push({ ...o, path });
+            else if (o.name) out.push(...(await listAll(bucket, path, depth + 1)));
+          }
+          if ((data?.length ?? 0) < 1000) break;
+        }
+        return out;
+      };
+      let copied = 0, remaining = 0, failed = 0;
+      const errors: string[] = [];
+      for (const b of buckets || []) {
+        if (skipBuckets.has(b.name)) continue;
+        const pending = (await listAll(b.name)).filter((o) => !have.has(`${b.name}/${o.path}`));
+        for (const obj of pending) {
+          if (copied + failed >= maxFiles) { remaining++; continue; }
+          try {
+            const { data: fileData, error: dlErr } = await supabaseAdmin.storage.from(b.name).download(obj.path);
+            if (dlErr || !fileData) throw new Error(`download: ${dlErr?.message || "no data"}`);
+            const bytes = new Uint8Array(await fileData.arrayBuffer());
+            const folders = ["BNGSS Storage", b.name, ...obj.path.split("/").slice(0, -1)];
+            const folderId = await ensureFolderPath(folders);
+            const mimeType = obj.metadata?.mimetype || "application/octet-stream";
+            const driveFile = await uploadFile(obj.path.split("/").pop() || obj.path, mimeType, bytes, folderId);
+            await verifyDrive(driveFile.id, bytes);
+            const { error: regErr } = await supabaseAdmin.from("cold_storage_registry").upsert({
+              bucket_name: b.name, file_path: obj.path, drive_file_id: driveFile.id,
+              drive_web_link: driveFile.webViewLink || `https://drive.google.com/file/d/${driveFile.id}/view`,
+              mime_type: mimeType, size_bytes: bytes.length, offloaded_at: new Date().toISOString(),
+            }, { onConflict: "bucket_name,file_path" });
+            if (regErr) throw new Error(`registry: ${regErr.message}`);
+            copied++;
+          } catch (e: any) {
+            failed++;
+            errors.push(`${b.name}/${obj.path}: ${e?.message || e}`);
+          }
+        }
+      }
+      return json({ success: failed === 0, copied, failed, remaining, errors: errors.slice(0, 20) });
+    }
+
     if (action === "offload") {
       const targetBuckets: string[] = params.buckets || [];
       const maxFiles: number = params.max_files || 50;
