@@ -447,7 +447,7 @@ chrome.alarms?.create?.("agent-watchdog", { periodInMinutes: 2 });
 chrome.alarms?.onAlarm.addListener(async (a) => {
   if (a.name === "agent-watchdog") { ensureAgentTab(); ensureRealtime(); }
   if (a.name === "policy-sweep") {
-    await refreshConfig();          // ดึง rule ล่าสุดก่อนกวาด
+    await refreshConfigIfStale();   // realtime ดัน rule ใหม่ทันทีอยู่แล้ว; รอบนี้เป็นสำรอง
     await getValidSession({ force: true }); // เช็ค logout/หมดอายุ
     await sweepTabs();
   }
@@ -464,7 +464,7 @@ async function getState() {
 
 async function getConfig() {
   const { config, configAt } = await chrome.storage.local.get(["config", "configAt"]);
-  if (!config || !configAt || Date.now() - configAt > 5 * 60 * 1000) {
+  if (!config || !configAt || Date.now() - configAt > CONFIG_BACKUP_MS) {
     await refreshConfig();
     const s = await chrome.storage.local.get(["config"]);
     return s.config || config || {};
@@ -678,8 +678,15 @@ async function logVisit(url, action, reason) {
 
 chrome.runtime.onInstalled.addListener(() => { refreshConfig(); ensureAgentTab(); });
 chrome.runtime.onStartup.addListener(() => { refreshConfig(); ensureAgentTab(); });
-chrome.alarms?.create?.("config-refresh", { periodInMinutes: 1 });
-chrome.alarms?.onAlarm.addListener(a => { if (a.name === "config-refresh") refreshConfig(); });
+// สำรองเมื่อพลาด realtime: ทุก 10 นาที (เดิม 1 นาที ทำให้ ext-config ถูกเรียกหลายหมื่นครั้ง/วัน)
+const CONFIG_BACKUP_MS = 10 * 60 * 1000;
+async function refreshConfigIfStale(maxAge = CONFIG_BACKUP_MS) {
+  const { configAt } = await chrome.storage.local.get(["configAt"]);
+  if (configAt && Date.now() - configAt < maxAge) return;
+  return refreshConfig();
+}
+chrome.alarms?.create?.("config-refresh", { periodInMinutes: 10 });
+chrome.alarms?.onAlarm.addListener(a => { if (a.name === "config-refresh") refreshConfigIfStale(); });
 
 // -------------------------------------------------------------
 // Enforcement — ใช้ร่วมกันทั้ง onBeforeNavigate / onCommitted / SPA / sweep

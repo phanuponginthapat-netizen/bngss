@@ -47,7 +47,8 @@ export default function PublicAttendanceSummary() {
     },
     staleTime: 60_000,
     // Public visitors cannot subscribe to private student rows; aggregate-only fallback.
-    refetchInterval: 5_000,
+    // 60s (was 5s): one open homepage tab alone invoked the function ~17k times/day.
+    refetchInterval: 60_000,
   });
   useEffect(() => {
     if (!query.data) return;
