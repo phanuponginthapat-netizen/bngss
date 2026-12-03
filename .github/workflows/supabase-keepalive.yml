@@ -1,0 +1,38 @@
+name: Supabase Keep-Alive
+
+# Free-tier Supabase projects pause after 7 days without API activity.
+# Visiting the website alone does not count (the web is hosted elsewhere),
+# so this job makes one real database read through the REST API every day.
+# Configure repo secrets KEEPALIVE_SUPABASE_URL and KEEPALIVE_SUPABASE_ANON_KEY;
+# the job skips quietly until both exist.
+on:
+  schedule:
+    - cron: "17 1 * * *" # 08:17 Bangkok, every day including school holidays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read one row from the database
+        env:
+          URL: ${{ secrets.KEEPALIVE_SUPABASE_URL }}
+          KEY: ${{ secrets.KEEPALIVE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "Keep-alive secrets not set yet; skipping."; exit 0
+          fi
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+              "${URL%/}/rest/v1/cms_settings?select=*&limit=1")
+            echo "attempt $attempt -> HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "Database did not answer; the project may already be paused."; exit 1
