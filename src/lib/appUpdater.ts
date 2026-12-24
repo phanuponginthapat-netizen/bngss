@@ -61,8 +61,21 @@ export async function performSideloadUpdate(url: string): Promise<void> {
   const match = url.match(/\/app-downloads\/(.+?)(\?|$)/);
   let downloadUrl = url;
   if (match) {
-    const { data } = await supabase.storage.from("app-downloads").createSignedUrl(decodeURIComponent(match[1]), 1800);
-    if (data?.signedUrl) downloadUrl = data.signedUrl;
+    const fileName = decodeURIComponent(match[1]);
+    try {
+      const { data } = await supabase.storage.from("app-downloads").createSignedUrl(fileName, 1800);
+      if (data?.signedUrl) {
+        downloadUrl = data.signedUrl;
+      } else if (/^bngss-app-/i.test(fileName)) {
+        const { ANDROID_APK_DOWNLOAD_URL } = await import("@/lib/githubRelease");
+        downloadUrl = ANDROID_APK_DOWNLOAD_URL;
+      }
+    } catch {
+      if (/^bngss-app-/i.test(fileName)) {
+        const { ANDROID_APK_DOWNLOAD_URL } = await import("@/lib/githubRelease");
+        downloadUrl = ANDROID_APK_DOWNLOAD_URL;
+      }
+    }
   }
   // ใส่ query กัน cache เพื่อให้ได้ไฟล์ล่าสุดเสมอ
   const fresh = `${downloadUrl}${downloadUrl.includes("?") ? "&" : "?"}t=${Date.now()}`;

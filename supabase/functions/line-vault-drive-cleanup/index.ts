@@ -6,15 +6,16 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { deleteFile, driveFetch } from "../_shared/googleDrive.ts";
+import { getSecret } from "../_shared/getSecret.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const CRON_SECRET = Deno.env.get("CRON_SECRET") || "";
+  const CRON_SECRET = (await getSecret("CRON_SECRET")) || "";
 
   // Allow: cron header, or admin JWT
-  const cronOk = CRON_SECRET && req.headers.get("x-cron-secret") === CRON_SECRET;
+  const cronOk = Boolean(CRON_SECRET && req.headers.get("x-cron-secret") === CRON_SECRET);
   const admin = createClient(SUPABASE_URL, SERVICE);
   if (!cronOk) {
     const auth = req.headers.get("Authorization") || "";
