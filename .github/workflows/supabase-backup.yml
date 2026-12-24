@@ -108,15 +108,20 @@ jobs:
           md5 = hashlib.md5(data).hexdigest()
 
           init = requests.post(
-              "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true",
+              "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,size,md5Checksum",
               headers={**H, "Content-Type": "application/json; charset=UTF-8"},
               json={"name": name, "parents": [folder],
                     "description": "sha256(plain)=" + open("sha.txt").read().strip()})
           init.raise_for_status()
-          up = requests.put(init.headers["Location"], data=data,
-                            params={"fields": "id,size,md5Checksum"})
+          up = requests.put(init.headers["Location"], data=data)
           up.raise_for_status()
           meta = up.json()
+          if "size" not in meta or "md5Checksum" not in meta:
+              meta = requests.get(
+                  f"https://www.googleapis.com/drive/v3/files/{meta['id']}",
+                  headers=H,
+                  params={"fields": "id,size,md5Checksum", "supportsAllDrives": "true"},
+              ).json()
           # Byte-level check: Drive must report the same size and MD5 we sent.
           if int(meta["size"]) != len(data) or meta["md5Checksum"] != md5:
               raise SystemExit(f"Drive copy mismatch: {meta}")
