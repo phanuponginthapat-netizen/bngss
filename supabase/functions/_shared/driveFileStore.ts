@@ -139,6 +139,8 @@ export function isValidDriveId(raw: unknown): raw is string {
 export function isPubliclyReadable(bucket: string, path: string): boolean {
   if (PUBLIC_DRIVE_BUCKETS.has(bucket)) return true;
   if (bucket === "app-downloads" && PUBLIC_APP_DOWNLOAD_MANIFESTS.has(path)) return true;
+  // Lobby TV promotional videos only (never student scan photos under scans/).
+  if (bucket === "face-photos" && path.startsWith("facegate-broadcast/")) return true;
   return false;
 }
 
@@ -218,7 +220,8 @@ export function buildPublicDriveUrl(driveFileId: string, mimeType?: string | nul
   if (mimeType && /^image\//i.test(mimeType) && mimeType !== "image/svg+xml") {
     return `https://lh3.googleusercontent.com/d/${driveFileId}`;
   }
-  return `https://drive.google.com/uc?export=download&id=${driveFileId}`;
+  // confirm=t avoids Drive's virus-scan HTML interstitial on MP4s >25 MB.
+  return `https://drive.usercontent.google.com/download?id=${driveFileId}&export=download&confirm=t`;
 }
 
 export async function makeDriveFilePublic(driveFileId: string): Promise<void> {

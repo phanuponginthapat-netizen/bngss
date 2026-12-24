@@ -1,4 +1,4 @@
-﻿; FaceGate Windows installer — built by .github/workflows/build-facegate.yml
+; FaceGate Windows installer — built by .github/workflows/build-facegate.yml
 ; One FaceGateSetup.exe: no Python, no .bat. Asks the Device Key once and writes facegate.env.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -81,19 +81,35 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Key, Body: String;
+  Existing: AnsiString;
+  EnvPath, Updated: String;
   RC: Integer;
 begin
   if CurStep = ssInstall then
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM FaceGate.exe', '', SW_HIDE, ewWaitUntilTerminated, RC);
   if CurStep = ssPostInstall then
   begin
-    if FileExists(ExpandConstant('{app}\facegate.env')) then Exit;
+    EnvPath := ExpandConstant('{app}\facegate.env');
+    if FileExists(EnvPath) then
+    begin
+      if LoadStringFromFile(EnvPath, Existing) then
+      begin
+        Updated := String(Existing);
+        if (Pos('dlkyxvhnnffblerwedjz', Updated) > 0) or (Pos('gwmszzoqqxmejefhayqf', Updated) > 0) then
+        begin
+          StringChangeEx(Updated, 'dlkyxvhnnffblerwedjz', 'xgochomleomzyasmtjjm', True);
+          StringChangeEx(Updated, 'gwmszzoqqxmejefhayqf', 'xgochomleomzyasmtjjm', True);
+          SaveStringToFile(EnvPath, Updated, False);
+        end;
+      end;
+      Exit;
+    end;
     Key := Trim(KeyPage.Values[0]);
     Body := 'FACEGATE_SITE_URL={#SiteUrl}' + #13#10 + 'FACEGATE_CLOUD_URL=https://xgochomleomzyasmtjjm.supabase.co/functions/v1' + #13#10 + 'FACEGATE_AUTO_UPDATE=1' + #13#10;
     if Key = '' then
       Body := Body + 'FACEGATE_STANDALONE=1' + #13#10
     else
       Body := Body + 'FACEGATE_DEVICE_KEY=' + Key + #13#10;
-    SaveStringToFile(ExpandConstant('{app}\facegate.env'), Body, False);
+    SaveStringToFile(EnvPath, Body, False);
   end;
 end;

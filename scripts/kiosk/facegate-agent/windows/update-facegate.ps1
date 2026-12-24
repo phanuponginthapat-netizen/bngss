@@ -11,7 +11,14 @@ try {
     if ($_ -match '^([^#=]+)=(.*)$') { $config[$Matches[1]] = $Matches[2] }
   }
   if ($config['FACEGATE_AUTO_UPDATE'] -eq '0' -or -not $config['FACEGATE_DEVICE_KEY']) { exit }
-  if (-not $config['FACEGATE_CLOUD_URL']) { $config['FACEGATE_CLOUD_URL']='https://xgochomleomzyasmtjjm.supabase.co/functions/v1' }
+  if (-not $config['FACEGATE_CLOUD_URL'] -or $config['FACEGATE_CLOUD_URL'] -match 'dlkyxvhnnffblerwedjz|gwmszzoqqxmejefhayqf') {
+    $config['FACEGATE_CLOUD_URL'] = 'https://xgochomleomzyasmtjjm.supabase.co/functions/v1'
+    $envPath = Join-Path $root 'facegate.env'
+    $rawEnv = Get-Content $envPath -Raw
+    if ($rawEnv -match 'dlkyxvhnnffblerwedjz|gwmszzoqqxmejefhayqf') {
+      ($rawEnv -replace 'dlkyxvhnnffblerwedjz|gwmszzoqqxmejefhayqf', 'xgochomleomzyasmtjjm') | Set-Content $envPath -NoNewline
+    }
+  }
   $port = if ($config['FACEGATE_PORT']) { $config['FACEGATE_PORT'] } else { '8899' }
   $healthUrl = "http://127.0.0.1:$port/health"
   $health = Invoke-RestMethod $healthUrl -TimeoutSec 5
