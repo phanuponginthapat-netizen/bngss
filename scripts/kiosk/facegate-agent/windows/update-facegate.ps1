@@ -5,7 +5,7 @@ $mutex = New-Object Threading.Mutex($false, 'Global\BNGFaceGateUpdate')
 if (-not $mutex.WaitOne(0)) { exit }
 try {
   $now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'SE Asia Standard Time')
-  if ($now.Hour -ne 3) { exit }
+  if ($now.Hour -ne 10) { exit }
   $config = @{}
   Get-Content (Join-Path $root 'facegate.env') | ForEach-Object {
     if ($_ -match '^([^#=]+)=(.*)$') { $config[$Matches[1]] = $Matches[2] }
@@ -35,7 +35,7 @@ try {
   if ((Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $release.sha256) { throw 'Checksum mismatch' }
   $health = Invoke-RestMethod $healthUrl -TimeoutSec 5
   $now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'SE Asia Standard Time')
-  if ($now.Hour -ne 3 -or $health.presence_active -or $health.pending_uploads -gt 0) { exit }
+  if ($now.Hour -ne 10 -or $health.presence_active -or $health.pending_uploads -gt 0) { exit }
   $backup = Join-Path (Split-Path $root -Parent) 'BNG FaceGate rollback'
   if (Test-Path $backup) { Remove-Item $backup -Recurse -Force }
   New-Item $backup -ItemType Directory | Out-Null

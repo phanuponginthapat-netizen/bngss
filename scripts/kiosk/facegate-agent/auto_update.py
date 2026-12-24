@@ -17,7 +17,7 @@ PROGRAM_FILES = ('.py', '.txt', '.md')
 
 def update_window(now=None):
     now = now or datetime.now(timezone(timedelta(hours=7)))
-    return now.hour == 3  # 03:00–03:59 Bangkok, never during the school queue
+    return now.hour == 10  # 10:00–10:59 Bangkok, while kiosks are powered on after morning arrival
 
 def newer_version(candidate, current):
     try:

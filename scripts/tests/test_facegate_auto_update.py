@@ -23,9 +23,9 @@ class UpdateTests(unittest.TestCase):
                 z.writestr('facegate-agent/' + name, 'new')
         return stream.getvalue()
 
-    def test_only_updates_at_three_am(self):
-        self.assertTrue(updater.update_window(datetime(2026, 11, 14, 3, 0)))
-        for hour in (2, 4, 6, 8, 15):
+    def test_only_updates_at_ten_am(self):
+        self.assertTrue(updater.update_window(datetime(2026, 11, 14, 10, 0)))
+        for hour in (3, 8, 9, 11, 15):
             self.assertFalse(updater.update_window(datetime(2026, 11, 14, hour, 0)))
 
     def test_checksum_rejects_modified_download(self):
