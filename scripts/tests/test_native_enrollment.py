@@ -107,5 +107,16 @@ class MachineSettingsTests(unittest.TestCase):
     def test_invalid_shutdown_time_rejected(self):
         from native_settings import validate
         with self.assertRaises(ValueError):validate({'power_off_time':'25:00'})
+    def test_clear_power_keys_preserves_camera_overrides(self):
+        import tempfile
+        from native_settings import Settings
+        with tempfile.TemporaryDirectory() as folder:
+            path=str(Path(folder)/'machine.json')
+            s=Settings(path)
+            s.save({'kiosk_mirror':False,'power_saving_enabled':False,'power_off_time':''},{})
+            merged=s.clear(('power_saving_enabled','power_off_time'),{'power_saving_enabled':True,'power_off_time':'18:00','power_off_action':'shutdown'})
+            self.assertFalse(merged['kiosk_mirror'])
+            self.assertTrue(merged['power_saving_enabled'])
+            self.assertEqual(merged['power_off_time'],'18:00')
 
 if __name__=='__main__':unittest.main()

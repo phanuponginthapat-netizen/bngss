@@ -14,7 +14,7 @@ from native_admin_ui import ADMIN_HTML
 PUBLIC_KEY = 'sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6'
 
 
-def create_router(cloud_url, embed, read_card, sync, device_key='', settings_read=None, settings_write=None, power_control=None, diagnostics=None):
+def create_router(cloud_url, embed, read_card, sync, device_key='', settings_read=None, settings_write=None, power_control=None, diagnostics=None, settings_reset_power=None):
     router = APIRouter()
     sessions = {}
     guard = threading.Lock()
@@ -93,6 +93,10 @@ def create_router(cloud_url, embed, read_card, sync, device_key='', settings_rea
                     if not settings_write:
                         raise ValueError('ไม่พบระบบตั้งค่า')
                     return response({'settings':settings_write(body.get('settings'))})
+                if kind == 'settings_reset_power':
+                    if not settings_reset_power:
+                        raise ValueError('ไม่พบระบบตั้งค่า')
+                    return response({'settings':settings_reset_power()})
                 if kind == 'power':
                     if not power_control:
                         raise ValueError('ไม่พบระบบจัดการเครื่อง')

@@ -70,4 +70,25 @@ class VoicePowerTests(unittest.TestCase):
             self.assertTrue(power.screen_on())
             self.assertFalse(power.status()['screen_off'])
 
+    def test_failed_os_command_captures_stderr(self):
+        with patch.object(power.subprocess,'run') as run:
+            run.return_value.returncode=5
+            run.return_value.stderr='Access is denied.\r\n'
+            self.assertFalse(power._run([r'C:\Windows\System32\shutdown.exe','/s']))
+            self.assertEqual(power.status()['last_error'],'shutdown.exe exited 5: Access is denied.')
+
+    def test_windows_sleep_reports_failure_instead_of_rundll32_success(self):
+        with patch.object(power,'IS_WINDOWS',True),patch.object(power,'_windows_sleep',return_value=False) as win_sleep:
+            self.assertFalse(power.sleep_machine())
+            win_sleep.assert_called_once()
+        with patch.object(power,'IS_WINDOWS',True),patch.object(power,'_windows_sleep',return_value=True):
+            self.assertTrue(power.sleep_machine())
+            self.assertIsNone(power.status()['last_error'])
+
+    def test_windows_shutdown_clears_execution_state_and_uses_shutdown_exe(self):
+        with patch.object(power,'IS_WINDOWS',True),patch.object(power,'_clear_execution_state') as clear,patch.object(power,'_windows_shutdown_exe',return_value=r'C:\Windows\System32\shutdown.exe'),patch.object(power,'_run',return_value=True) as run:
+            self.assertTrue(power.shutdown_machine())
+            clear.assert_called_once()
+            run.assert_called_once_with([r'C:\Windows\System32\shutdown.exe','/s','/t','5','/f'])
+
 if __name__=='__main__':unittest.main()

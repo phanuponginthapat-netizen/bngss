@@ -38,14 +38,23 @@ class Settings:
     def read(self,base):
         merged=self.merge({**DEFAULTS,**base})
         return {key:merged[key] for key in DEFAULTS}
+    def _write(self,updated):
+        os.makedirs(os.path.dirname(self.path),exist_ok=True)
+        tmp=self.path+'.tmp'
+        with open(tmp,'w',encoding='utf-8') as f:
+            json.dump(updated,f);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,self.path)
+        self.values=updated
     def save(self,values,base):
         checked=validate(values)
         with self.lock:
-            updated={**self.values,**checked}
-            os.makedirs(os.path.dirname(self.path),exist_ok=True)
-            tmp=self.path+'.tmp'
-            with open(tmp,'w',encoding='utf-8') as f:
-                json.dump(updated,f);f.flush();os.fsync(f.fileno())
-            os.replace(tmp,self.path)
-            self.values=updated
+            self._write({**self.values,**checked})
+            return self.read(base)
+    def clear(self,keys,base):
+        with self.lock:
+            updated={k:v for k,v in self.values.items() if k not in set(keys)}
+            if os.path.exists(self.path) or updated!=self.values:
+                self._write(updated)
+            else:
+                self.values=updated
             return self.read(base)

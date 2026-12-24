@@ -55,19 +55,120 @@ def _run(cmd: list[str]) -> bool:
             cmd,
             check=False,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
             creationflags=_NO_WINDOW,
             timeout=15,
         )
         if done.returncode != 0:
+            detail = (done.stderr or "").strip().replace("\r", " ").replace("\n", " ")[:180]
             with _lock:
-                _state['last_error'] = f'{cmd[0]} exited {done.returncode}'
+                _state["last_error"] = f"{os.path.basename(cmd[0])} exited {done.returncode}" + (f": {detail}" if detail else "")
             return False
         return True
     except Exception as exc:  # noqa: BLE001
         with _lock:
-            _state["last_error"] = f"{cmd[0]}: {exc}"
+            _state["last_error"] = f"{os.path.basename(cmd[0])}: {exc}"
         return False
+
+
+def _clear_execution_state() -> None:
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        # ES_CONTINUOUS clears display/system keep-awake flags set by screen_on().
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _enable_shutdown_privilege() -> tuple[bool, int]:
+    """Enable SeShutdownPrivilege on this process token without requiring pywin32."""
+    import ctypes
+    from ctypes import wintypes
+
+    TOKEN_ADJUST_PRIVILEGES = 0x0020
+    TOKEN_QUERY = 0x0008
+    SE_PRIVILEGE_ENABLED = 0x00000002
+    ERROR_NOT_ALL_ASSIGNED = 1300
+
+    class _LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+    class _LUID_AND_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Luid", _LUID), ("Attributes", wintypes.DWORD)]
+
+    class _TOKEN_PRIVILEGES(ctypes.Structure):
+        _fields_ = [("PrivilegeCount", wintypes.DWORD), ("Privileges", _LUID_AND_ATTRIBUTES * 1)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(_LUID)]
+    advapi32.LookupPrivilegeValueW.restype = wintypes.BOOL
+    advapi32.AdjustTokenPrivileges.argtypes = [
+        wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(_TOKEN_PRIVILEGES),
+        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    advapi32.AdjustTokenPrivileges.restype = wintypes.BOOL
+
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, ctypes.byref(token)):
+        return False, ctypes.get_last_error()
+    try:
+        luid = _LUID()
+        if not advapi32.LookupPrivilegeValueW(None, "SeShutdownPrivilege", ctypes.byref(luid)):
+            return False, ctypes.get_last_error()
+        tp = _TOKEN_PRIVILEGES()
+        tp.PrivilegeCount = 1
+        tp.Privileges[0].Luid = luid
+        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED
+        ctypes.set_last_error(0)
+        if not advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(tp), 0, None, None):
+            return False, ctypes.get_last_error()
+        err = ctypes.get_last_error()
+        if err == ERROR_NOT_ALL_ASSIGNED:
+            return False, err
+        return True, 0
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _windows_sleep() -> bool:
+    import ctypes
+
+    _clear_execution_state()
+    priv_ok, priv_err = _enable_shutdown_privilege()
+    if not priv_ok:
+        with _lock:
+            _state["last_error"] = f"SeShutdownPrivilege denied (winerr={priv_err})"
+        return False
+    try:
+        powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
+        powrprof.SetSuspendState.argtypes = [ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
+        powrprof.SetSuspendState.restype = ctypes.c_bool
+        ctypes.set_last_error(0)
+        # Call Win32 directly instead of rundll32 (which ignores return value and mis-passes args).
+        if not powrprof.SetSuspendState(False, False, False):
+            err = ctypes.get_last_error()
+            with _lock:
+                _state["last_error"] = f"SetSuspendState failed (winerr={err})"
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001
+        with _lock:
+            _state["last_error"] = f"SetSuspendState: {exc}"
+        return False
+
+
+def _windows_shutdown_exe() -> str:
+    candidate = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "shutdown.exe")
+    return candidate if os.path.exists(candidate) else "shutdown"
 
 
 def _remember(action: str, ok: bool) -> bool:
@@ -145,7 +246,7 @@ def wake_lan(mac: str, broadcast: str = "255.255.255.255", port: int = 9) -> boo
 
 def sleep_machine() -> bool:
     if IS_WINDOWS:
-        ok = _run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+        ok = _windows_sleep()
     else:
         ok = _run(["systemctl", "suspend"])
     return _remember("sleep", ok)
@@ -153,7 +254,8 @@ def sleep_machine() -> bool:
 
 def shutdown_machine() -> bool:
     if IS_WINDOWS:
-        ok = _run(["shutdown", "/s", "/t", "5", "/f"])
+        _clear_execution_state()
+        ok = _run([_windows_shutdown_exe(), "/s", "/t", "5", "/f"])
     else:
         ok = _run(["systemctl", "poweroff"]) or _run(["shutdown", "-h", "now"])
     return _remember("shutdown", ok)
@@ -164,7 +266,7 @@ def cancel_shutdown() -> bool:
     with _lock:
         _state["pending"] = None
     if IS_WINDOWS:
-        _run(["shutdown", "/a"])
+        _run([_windows_shutdown_exe(), "/a"])
     else:
         _run(["shutdown", "-c"])
     return _remember("cancel", True)
@@ -193,10 +295,11 @@ def tick() -> None:
         return
     with _lock:
         _state["pending"] = None
-    if item.get("action") == "sleep":
-        sleep_machine()
-    else:
-        shutdown_machine()
+    action = "sleep" if item.get("action") == "sleep" else "shutdown"
+    print(f"[power] executing {action}")
+    ok = sleep_machine() if action == "sleep" else shutdown_machine()
+    if not ok:
+        print(f"[power] {action} failed: {status().get('last_error')}")
 
 
 def apply(command: str, seconds: int = 60) -> bool:

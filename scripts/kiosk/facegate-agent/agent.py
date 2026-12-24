@@ -119,7 +119,7 @@ CLOUD_URL = (
 DEVICE_KEY = os.environ.get("FACEGATE_DEVICE_KEY", "local") if STANDALONE else os.environ.get("FACEGATE_DEVICE_KEY", "")
 SYNC_SECONDS = int(os.environ.get("FACEGATE_SYNC_SECONDS", "30"))
 PORT = int(os.environ.get("FACEGATE_PORT", "8899"))
-AGENT_VERSION = "1.15.0"
+AGENT_VERSION = "1.15.1"
 
 
 def default_cache_dir() -> str:
@@ -639,6 +639,9 @@ def device_health() -> dict:
         notes.append("กล้องไม่ตอบสนอง")
     if info.get("door_ok") is False:
         notes.append("ไม่พบ micro:bit ประตู")
+    power_err = power.status().get("last_error")
+    if power_err:
+        notes.append(f"พลังงาน: {power_err}")
     info["voice_progress"] = voice_preparation.status()
     info["health_note"] = " • ".join(notes)
     last = state.get("last_sync")
@@ -688,7 +691,9 @@ def sync_once() -> None:
             faces.pop(face_id, None)
         state["faces"] = faces
         state["students"] = {s["id"]: {**s, "valid_until": datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=7))).date().isoformat() if s.get("person_type")=="visitor" else None} for s in data.get("students", [])}
-        state["settings"] = native_settings.merge(data.get("settings") or {})
+        cloud_cfg = data.get("settings") or {}
+        state["cloud_settings"] = dict(cloud_cfg)
+        state["settings"] = native_settings.merge(cloud_cfg)
         default_direction = (data.get("device") or {}).get("default_direction")
         state["settings"]["device_default_direction"] = default_direction if default_direction in ("in", "out") else None
         state["last_sync"] = time.time()
@@ -1476,6 +1481,22 @@ if not STANDALONE and not SATELLITE:
             state['settings'] = native_settings.merge(state.get('settings') or {})
         save_cache()
         return result
+    POWER_KEYS = ('power_saving_enabled', 'screen_idle_minutes', 'screen_off_time', 'screen_on_time', 'power_off_time', 'power_off_action')
+    def machine_settings_reset_power():
+        with lock:
+            current = state.get('settings') or {}
+            base = dict(state.get('cloud_settings') or current)
+            if 'device_default_direction' in current:
+                base['device_default_direction'] = current['device_default_direction']
+            native_settings.clear(POWER_KEYS, base)
+            state['settings'] = native_settings.merge(base)
+        save_cache()
+        try:
+            sync_once()
+        except Exception:  # noqa: BLE001
+            pass
+        with lock:
+            return native_settings.read(state.get('settings') or {})
     def machine_power(command):
         if command not in ('screen_on','screen_off','sleep','shutdown','cancel'):
             raise ValueError('คำสั่งไม่ถูกต้อง')
@@ -1488,7 +1509,8 @@ if not STANDALONE and not SATELLITE:
                 'face_samples':len(state['faces']),'power':power.status()}
     app.include_router(create_router(CLOUD_URL, enrollment_embed, enrollment_card, sync_once,
         device_key=DEVICE_KEY,settings_read=machine_settings_read,settings_write=machine_settings_write,
-        power_control=machine_power,diagnostics=machine_diagnostics))
+        power_control=machine_power,diagnostics=machine_diagnostics,
+        settings_reset_power=machine_settings_reset_power))
 
     @app.post("/local/kiosk-api/tts")
     async def cloud_voice(request: Request):
