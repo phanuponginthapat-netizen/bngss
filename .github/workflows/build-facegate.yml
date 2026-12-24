@@ -24,6 +24,8 @@ jobs:
     # เผยแพร่ไฟล์ได้เฉพาะจาก main เท่านั้น — กันการกดรันจากสาขาเก่าแล้วได้ไฟล์รุ่นเก่า
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -106,6 +108,8 @@ jobs:
     # เผยแพร่ไฟล์ได้เฉพาะจาก main เท่านั้น — กันการกดรันจากสาขาเก่าแล้วได้ไฟล์รุ่นเก่า
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
