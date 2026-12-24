@@ -10,7 +10,10 @@ import { scanReceipt } from "../_shared/scanReceipt.ts";
 import { scanLiveCounts } from "../_shared/scanLiveCounts.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { evaluateSchoolScan, bangkokScanMinutes } from "../_shared/schoolScanPolicy.ts";
-import { kioskMediaUrl } from "../_shared/kioskMedia.ts";
+import { kioskMediaUrl as resolveKioskMedia } from "../_shared/kioskMedia.ts";
+import { signDriveObjectUrl } from "../_shared/driveFileStore.ts";
+const kioskMediaUrl = (db: any, raw: unknown, defaultBucket = "face-photos") =>
+  resolveKioskMedia(db, raw, defaultBucket, signDriveObjectUrl);
 import { facegateSaver, facegatePowerPlan } from "../_shared/facegatePolicy.ts";
 import {activeVisitorFace,validFaceEmbedding} from '../_shared/facegateVisitor.ts';
 import { fanout } from '../_shared/fanout.ts';
@@ -310,7 +313,6 @@ Deno.serve(async (req) => {
         downloadUrl = parsed.href;
       } else {
         if (!/^facegate-agent-v[\w.\-]+\.zip$/.test(manifest.fileName ?? "")) throw new Error("invalid release file");
-        const { signDriveObjectUrl } = await import("../_shared/driveFileStore.ts");
         const driveUrl = await signDriveObjectUrl(db, "app-downloads", manifest.fileName, 3600).catch(() => null);
         if (driveUrl) {
           downloadUrl = driveUrl;
@@ -396,15 +398,18 @@ Deno.serve(async (req) => {
           if (image) avatars.set(face.student_id, image);
         }
       }
-      const items = await Promise.all(((logs as any[]) ?? []).map(async (l) => ({
-        receipt_id: l.id, student_id: l.student_id, person_type: "student", student_code: l.students?.student_code || "", device_name: l.device_label,
-        name: `${l.students?.prefix ?? ""}${l.students?.first_name ?? ""} ${l.students?.last_name ?? ""}`.trim() || "นักเรียน",
-        detail: l.students?.classrooms?.name ?? "",
-        scanned_at: l.scan_time,
-        direction: l.scan_type === "exit" ? "out" : "in",
-        snapshot_url: await kioskMediaUrl(db, l.captured_face_url),
-        avatar_url: await kioskMediaUrl(db, l.captured_face_url) || avatars.get(l.student_id) || await kioskMediaUrl(db, l.students?.photo_url) || null,
-      })));
+      const items = await Promise.all(((logs as any[]) ?? []).map(async (l) => {
+        const snapshotUrl = await kioskMediaUrl(db, l.captured_face_url);
+        return {
+          receipt_id: l.id, student_id: l.student_id, person_type: "student", student_code: l.students?.student_code || "", device_name: l.device_label,
+          name: `${l.students?.prefix ?? ""}${l.students?.first_name ?? ""} ${l.students?.last_name ?? ""}`.trim() || "นักเรียน",
+          detail: l.students?.classrooms?.name ?? "",
+          scanned_at: l.scan_time,
+          direction: l.scan_type === "exit" ? "out" : "in",
+          snapshot_url: snapshotUrl,
+          avatar_url: snapshotUrl || avatars.get(l.student_id) || await kioskMediaUrl(db, l.students?.photo_url) || null,
+        };
+      }));
       const {data:staffLogs,error:staffError} = await db.from("kiosk_agent_alerts")
         .select("id,person_id,note,created_at,snapshot_url,device_name")
         .eq("kind","staff_pass").gte("created_at",`${today}T00:00:00+07:00`)
@@ -424,7 +429,6 @@ Deno.serve(async (req) => {
         if(error)throw error;
         media.push(...(data??[])); if((data??[]).length<500)break;
       }
-      const { signDriveObjectUrl } = await import("../_shared/driveFileStore.ts");
       const broadcast_media=await Promise.all(media.map(async item=>{
         const driveUrl = await signDriveObjectUrl(db, "face-photos", item.storage_path, 3600).catch(() => null);
         if (driveUrl) return {...item, url: driveUrl};

@@ -1,9 +1,19 @@
-import { signDriveObjectUrl } from "./driveFileStore.ts";
+export type DriveUrlSigner = (
+  db: any,
+  bucket: string,
+  path: string,
+  expiresInSeconds?: number,
+) => Promise<string | null>;
 
-// Re-sign stored media against Google Drive (or active Storage fallback); never save or serve expiring links.
-// Stored values are either a private object path ("scans/2026-11-13/x.jpg"),
-// a storage URL from any backend (public / signed / authenticated), or a data URL.
-export async function kioskMediaUrl(db: any, raw: unknown, defaultBucket = "face-photos"): Promise<string | null> {
+// Re-sign stored media against Google Drive (when signDrive is supplied) or active Storage fallback.
+// Never save or serve expiring links. Stored values are either a private object path
+// ("scans/2026-11-13/x.jpg"), a storage URL from any backend (public/signed/authenticated), or a data URL.
+export async function kioskMediaUrl(
+  db: any,
+  raw: unknown,
+  defaultBucket = "face-photos",
+  signDrive?: DriveUrlSigner,
+): Promise<string | null> {
   if (typeof raw !== "string" || !raw) return null;
   if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) return raw;
   if (/^(data:|blob:)/i.test(raw)) return null;
@@ -21,8 +31,10 @@ export async function kioskMediaUrl(db: any, raw: unknown, defaultBucket = "face
   }
   path = path.replace(/^\/+/, "");
   if (!bucket || !path) return null;
-  const driveUrl = await signDriveObjectUrl(db, bucket, path, 3600).catch(() => null);
-  if (driveUrl) return driveUrl;
+  if (signDrive) {
+    const driveUrl = await signDrive(db, bucket, path, 3600).catch(() => null);
+    if (driveUrl) return driveUrl;
+  }
   const { data, error } = await db.storage.from(bucket).createSignedUrl(path, 3600);
   if (error || !data?.signedUrl) return null;
   return data.signedUrl;

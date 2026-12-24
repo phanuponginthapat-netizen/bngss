@@ -19,6 +19,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: facegate-current-release
+  cancel-in-progress: false
+
 jobs:
   build-facegate:
     # เผยแพร่ไฟล์ได้เฉพาะจาก main เท่านั้น — กันการกดรันจากสาขาเก่าแล้วได้ไฟล์รุ่นเก่า

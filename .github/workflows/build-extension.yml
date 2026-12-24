@@ -19,6 +19,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-extension
+  cancel-in-progress: false
+
 jobs:
   publish:
     # Publish only from main -- stale branches must never push an older build.
