@@ -84,3 +84,6 @@ verify_jwt = false
 
 [functions.visitor-checkin]
 verify_jwt = false
+
+[functions.sync-legacy-scans]
+verify_jwt = false
