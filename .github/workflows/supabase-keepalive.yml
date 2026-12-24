@@ -28,9 +28,16 @@ jobs:
             echo "Keep-alive secrets not set yet; skipping."; exit 0
           fi
           for attempt in 1 2 3; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
-              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
-              "${URL%/}/rest/v1/cms_settings?select=*&limit=1")
+            case "$KEY" in
+              sb_publishable_*|sb_secret_*)
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+                  -H "apikey: $KEY" \
+                  "${URL%/}/rest/v1/cms_settings?select=*&limit=1") ;;
+              *)
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+                  -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+                  "${URL%/}/rest/v1/cms_settings?select=*&limit=1") ;;
+            esac
             echo "attempt $attempt -> HTTP $code"
             [ "$code" = "200" ] && exit 0
             sleep 20
