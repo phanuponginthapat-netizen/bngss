@@ -143,11 +143,11 @@ Deno.serve(async (req) => {
     });
 
     if (toInsert.length > 0) {
-      const { error: insErr } = await admin
-        .from("face_scan_logs")
-        .upsert(toInsert, { onConflict: "id", ignoreDuplicates: true });
+      const { data: insertedCount, error: insErr } = await admin.rpc("insert_legacy_face_scans", {
+        p_rows: toInsert,
+      });
       if (insErr) return json({ error: insErr.message }, 500);
-      inserted = toInsert.length;
+      inserted = Number(insertedCount) || 0;
     }
   }
 
