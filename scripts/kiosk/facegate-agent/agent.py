@@ -117,9 +117,9 @@ CLOUD_URL = (
     else cloud_api_url(os.environ.get("FACEGATE_CLOUD_URL"))
 )
 DEVICE_KEY = os.environ.get("FACEGATE_DEVICE_KEY", "local") if STANDALONE else os.environ.get("FACEGATE_DEVICE_KEY", "")
-SYNC_SECONDS = int(os.environ.get("FACEGATE_SYNC_SECONDS", "30"))
+SYNC_SECONDS = int(os.environ.get("FACEGATE_SYNC_SECONDS", "120"))
 PORT = int(os.environ.get("FACEGATE_PORT", "8899"))
-AGENT_VERSION = "1.15.2"
+AGENT_VERSION = "1.15.3"
 
 
 def default_cache_dir() -> str:
@@ -980,12 +980,24 @@ def enforce_power_plan(data):
             print(f"[power] scheduled {action} in 60s")
             power.schedule(action, 60)
 
+POWER_POLL_SECONDS = max(10, int(os.environ.get("FACEGATE_POWER_POLL_SECONDS", "30")))
+
+
 def power_loop() -> None:
+    last_cloud_poll = 0.0
     while True:
-        try:
-            power_once()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[agent] power poll failed: {exc}")
+        now = time.monotonic()
+        if now - last_cloud_poll >= POWER_POLL_SECONDS:
+            last_cloud_poll = now
+            try:
+                power_once()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[agent] power poll failed: {exc}")
+                with lock:
+                    settings = dict(state.get('settings') or {})
+                enforce_power_plan(offline_power_plan(settings, clock.now_tz(timezone(timedelta(hours=7)))))
+        else:
+            # Keep local daily shutdown/screen schedule accurate without polling Cloud every 5s.
             with lock:
                 settings = dict(state.get('settings') or {})
             enforce_power_plan(offline_power_plan(settings, clock.now_tz(timezone(timedelta(hours=7)))))
@@ -1026,7 +1038,10 @@ def command_loop() -> None:
             command_once()
         except Exception as exc:  # noqa: BLE001
             print(f"[agent] door command poll failed: {exc}")
-        time.sleep(6)
+        with lock:
+            free_open = bool(state.get("free_open"))
+            door_enabled = bool((state.get("settings") or {}).get("door_enabled"))
+        time.sleep(15 if free_open else 30 if door_enabled else 60)
 
 
 # โปรแกรมรุ ่ นใหม ่ถู กแพ็กลงพ ื้ นท ี่เก ็บของโรงเร ียนทุกคร ั้ งท ี่เข ียนโปรแกรมเล ียน (GitHub Actions
@@ -1103,7 +1118,7 @@ def reconcile_receipts() -> None:
 
 def receipt_fallback_loop() -> None:
     while True:
-        receipt_wake.wait(15)
+        receipt_wake.wait(60)
         receipt_wake.clear()
         try:
             reconcile_receipts()
@@ -1128,7 +1143,7 @@ def receipt_loop() -> None:
                 reconcile_receipts()
             except Exception:
                 pass
-            receipt_wake.wait(5)
+            receipt_wake.wait(10)
             receipt_wake.clear()
 
 
@@ -1151,7 +1166,7 @@ _live = {"at": 0.0, "fast_until": 0.0, "busy": False}
 
 
 def push_live_frame(image: str) -> None:
-    """Send a small preview picture so staff can watch the queue remotely."""
+    """Send a small preview picture only while an admin has the Live view open."""
     if SATELLITE or STANDALONE:
         return
     with lock:
@@ -1159,8 +1174,10 @@ def push_live_frame(image: str) -> None:
             return
         status = str(state.get("last_status") or "")
     now = time.time()
-    fast = now < float(_live.get("fast_until") or 0)
-    if now - _live["at"] < (0.4 if fast else 2.0) or _live.get("busy"):
+    # Stay silent when nobody is watching to stay within Supabase Free Tier limits.
+    if now >= float(_live.get("fast_until") or 0):
+        return
+    if now - _live["at"] < 1.5 or _live.get("busy"):
         return
     _live["at"] = now
     _live["busy"] = True
