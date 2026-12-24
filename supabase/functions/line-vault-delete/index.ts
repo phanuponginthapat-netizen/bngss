@@ -53,6 +53,16 @@ serve(async (req) => {
       }
       if (item.storage_path) {
         try { await admin.storage.from("line-vault").remove([item.storage_path]); } catch (e) { console.error("[bucket delete]", e); }
+        try {
+          await admin.from("cold_storage_registry").delete()
+            .eq("bucket_name", "line-vault").eq("file_path", item.storage_path);
+        } catch (e) { console.error("[registry delete]", e); }
+      }
+      if (item.drive_file_id) {
+        try {
+          await admin.from("cold_storage_registry").delete()
+            .eq("drive_file_id", item.drive_file_id);
+        } catch (e) { console.error("[registry delete by id]", e); }
       }
     }
 

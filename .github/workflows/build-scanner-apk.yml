@@ -99,7 +99,7 @@ jobs:
         continue-on-error: true
         env:
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dlkyxvhnnffblerwedjz.supabase.co' }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
         run: |
           if [ -z "$CI_UPLOAD_TOKEN" ]; then
             echo "::warning::CI_UPLOAD_TOKEN missing — skipping upload"
@@ -112,12 +112,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dlkyxvhnnffblerwedjz.supabase.co' }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
         run: SCANNER_IDENTITY_FILE=/tmp/scanner-identity.json bash scripts/ci/publish-release.sh scanner "BNG Scanner (แท็บเล็ต)" "build-${APP_VERSION_CODE}" "/tmp/rel/bngss-scanner-build-${APP_VERSION_CODE}.apk"
 
       - name: Retain current scanner APK only
         continue-on-error: true
         env:
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dlkyxvhnnffblerwedjz.supabase.co' }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
         run: python3 scripts/ci/prune-apks.py scanner "bngss-scanner-build-${APP_VERSION_CODE}.apk"

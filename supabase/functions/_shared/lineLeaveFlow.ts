@@ -194,15 +194,21 @@ export async function handleLeaveAttachmentMessage(sb: any, token: string, rt: s
   const userId = session.payload.userType === "student" ? session.payload.userId : (session.payload.personnelId || lineUserId);
   const path = `line/${userId}/${Date.now()}_${msg.id}.${ext}`;
 
-  const { error: upErr } = await sb.storage.from("leave-attachments").upload(path, content.data, {
-    contentType: mime === "application/octet-stream" ? "application/octet-stream" : mime, upsert: false,
-  });
-  if (upErr) {
+  const { putDriveObject, signDriveObjectUrl } = await import("./driveFileStore.ts");
+  let url = path;
+  try {
+    await putDriveObject(sb, {
+      bucket: "leave-attachments",
+      path,
+      bytes: content.data,
+      contentType: mime === "application/octet-stream" ? "application/octet-stream" : mime,
+      upsert: false,
+    });
+    url = (await signDriveObjectUrl(sb, "leave-attachments", path, 60 * 60 * 24)) || path;
+  } catch (upErr) {
     console.error("upload leave attachment fail", upErr);
     return deps.replyText(token, rt, `❌ อัปโหลดไม่สำเร็จ ลองใหม่ หรือพิมพ์ "ข้าม"`);
   }
-  const { data: signed } = await sb.storage.from("leave-attachments").createSignedUrl(path, 60 * 60 * 24 * 365);
-  const url = signed?.signedUrl || path;
   const newPayload = { ...session.payload, attachment_url: url, attachment_path: path };
   await setSession(sb, lineUserId, "leave", "confirm", newPayload);
   return showLeaveConfirm(token, rt, newPayload, deps);

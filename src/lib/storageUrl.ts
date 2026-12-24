@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getBackendConfig } from "@/lib/runtimeConfig";
 import { getColdStorageFetchUrl, getPrivateColdStorageUrl } from "./coldStorage";
 import { imageStorageSource } from './imageStorageSource';
+import { clearDriveSignedUrlCache } from './driveFirstStorage';
 
 /** base สำหรับอ่านไฟล์จาก bucket app-downloads (private) — ต้องแนบ anon key ใน header */
 export const APP_DOWNLOADS_BASE = `${getBackendConfig().url}/storage/v1/object/app-downloads`;
@@ -10,12 +11,17 @@ const APP_DOWNLOADS_HEADERS = {
   Authorization: `Bearer ${getBackendConfig().anonKey}`,
 };
 
-/** อ่านไฟล์ JSON (manifest รุ่นล่าสุด) จาก app-downloads — คืน null ถ้าอ่านไม่ได้ */
+/** อ่านไฟล์ JSON (manifest รุ่นล่าสุด) จาก app-downloads (Drive หรือ Storage) — คืน null ถ้าอ่านไม่ได้ */
 export async function fetchAppDownloadsJson<T = unknown>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(`${APP_DOWNLOADS_BASE}/${path}?t=${Date.now()}`, {
+    const cfg = getBackendConfig();
+    const isDrive = cfg.storageProvider === "gdrive";
+    const url = isDrive
+      ? `${cfg.url.replace(/\/+$/, "")}/functions/v1/storage-tier?action=fetch&proxy=1&bucket=app-downloads&path=${encodeURIComponent(path.replace(/^\/+/, ""))}&t=${Date.now()}`
+      : `${APP_DOWNLOADS_BASE}/${path}?t=${Date.now()}`;
+    const res = await fetch(url, {
       cache: "no-store",
-      headers: APP_DOWNLOADS_HEADERS,
+      headers: isDrive ? { apikey: cfg.anonKey } : APP_DOWNLOADS_HEADERS,
     });
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
@@ -42,6 +48,7 @@ const signedCache = new Map<string, { url: string; exp: number }>();
 export async function invalidateStorageSignedUrl(bucket: string, path: string): Promise<void> {
   const { data: auth } = await supabase.auth.getSession();
   signedCache.delete(`${getBackendConfig().url}:${auth.session?.user.id || 'signed-out'}:${bucket}/${path}`);
+  clearDriveSignedUrlCache(bucket, path);
 }
 
 /**
@@ -70,7 +77,7 @@ export async function createStorageSignedUrl(
 
 /**
  * คืน URL ที่ใช้แสดงผลได้จริง รองรับทั้ง path ตรง, legacy public URL และ signed URL
- * - bucket สาธารณะ → public URL
+ * - bucket สาธารณะ → public URL (หรือ Drive CDN redirect เมื่อใช้โหมด gdrive)
  * - bucket ส่วนตัว → signed URL (แคชไว้ 1 ชม.)
  */
 export async function resolveStorageUrl(bucket: string, pathOrUrl: string): Promise<string> {
@@ -83,6 +90,9 @@ export async function resolveStorageUrl(bucket: string, pathOrUrl: string): Prom
   const path = source.path.replace(/^\/+/, "");
 
   if (PUBLIC_BUCKETS.has(bucket)) {
+    if (getBackendConfig().storageProvider === "gdrive") {
+      return getColdStorageFetchUrl(bucket, path);
+    }
     // Cloud copy first; Drive copy (mirrored or offloaded) only when Cloud no longer has it.
     const { data } = supabase.storage.from(bucket).getPublicUrl(path);
     if (!(await isOffloaded(bucket, path))) return data?.publicUrl || pathOrUrl;

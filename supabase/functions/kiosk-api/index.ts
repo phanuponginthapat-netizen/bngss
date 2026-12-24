@@ -135,15 +135,21 @@ async function loadSettings(db: ReturnType<typeof admin>) {
   };
 }
 
-/** เก็บภาพใบหน้าที่สแกนได้ลง storage แล้วคืน signed URL (ล้มเหลว = ไม่มีรูป) */
+/** เก็บภาพใบหน้าที่สแกนได้ลง Google Drive (ผ่าน cold_storage_registry) แล้วคืนพาธส่วนตัว */
 async function storeSnapshot(db: ReturnType<typeof admin>, snapshot: string | null, personId: string) {
   if (!snapshot) return null;
   try {
     const bytes = validateJpegSnapshot(snapshot);
     const path = `scans/${bkkDate()}/${personId}-${Date.now()}.jpg`;
-    const { error } = await db.storage.from("face-photos").upload(path, bytes, { contentType: "image/jpeg" });
-    if (error) return null;
-    // เก็บเฉพาะพาธส่วนตัว — ลิงก์ชั่่วคราวหมดอายุได และจะใชไมไดบนเครื่่องตอมารวมทังหลังเปลี่ยน backend
+    const { putDriveObject } = await import("../_shared/driveFileStore.ts");
+    await putDriveObject(db, {
+      bucket: "face-photos",
+      path,
+      bytes,
+      contentType: "image/jpeg",
+      upsert: false,
+    });
+    // เก็บเฉพาะพาธส่วนตัว — ลิงก์ชั่วคราวหมดอายุได้ และใช้ไม่ได้ข้ามเครื่องหรือหลังเปลี่ยน backend
     return path;
   } catch {
     return null;
@@ -280,9 +286,21 @@ Deno.serve(async (req) => {
     if (route === "update-release") {
       if (body.platform !== "windows" && body.platform !== "linux") return json({ error: "invalid platform" }, 400);
       const windows = body.platform === "windows";
-      const { data: blob, error } = await db.storage.from("app-downloads").download(windows ? "release-facegate-windows.json" : "facegate-version.json");
-      if (error || !blob) throw new Error("release unavailable");
-      const manifest = JSON.parse(await blob.text());
+      const manifestName = windows ? "release-facegate-windows.json" : "facegate-version.json";
+      let manifestText: string | null = null;
+      const { data: manReg } = await db.from("cold_storage_registry")
+        .select("drive_file_id").eq("bucket_name", "app-downloads").eq("file_path", manifestName).maybeSingle();
+      if (manReg?.drive_file_id) {
+        const { downloadFile } = await import("../_shared/googleDrive.ts");
+        const dr = await downloadFile(manReg.drive_file_id);
+        if (dr.ok) manifestText = await dr.text();
+      }
+      if (!manifestText) {
+        const { data: blob, error } = await db.storage.from("app-downloads").download(manifestName);
+        if (error || !blob) throw new Error("release unavailable");
+        manifestText = await blob.text();
+      }
+      const manifest = JSON.parse(manifestText);
       const file = windows ? manifest.files?.find((f: any) => f.name === "FaceGateSetup.exe") : manifest;
       if (!file || !/^[a-f0-9]{64}$/.test(file.sha256 ?? "")) throw new Error("verified release unavailable");
       let downloadUrl: string;
@@ -292,9 +310,15 @@ Deno.serve(async (req) => {
         downloadUrl = parsed.href;
       } else {
         if (!/^facegate-agent-v[\w.\-]+\.zip$/.test(manifest.fileName ?? "")) throw new Error("invalid release file");
-        const signed = await db.storage.from("app-downloads").createSignedUrl(manifest.fileName, 3600);
-        if (signed.error || !signed.data?.signedUrl) throw new Error("download unavailable");
-        downloadUrl = signed.data.signedUrl;
+        const { signDriveObjectUrl } = await import("../_shared/driveFileStore.ts");
+        const driveUrl = await signDriveObjectUrl(db, "app-downloads", manifest.fileName, 3600).catch(() => null);
+        if (driveUrl) {
+          downloadUrl = driveUrl;
+        } else {
+          const signed = await db.storage.from("app-downloads").createSignedUrl(manifest.fileName, 3600);
+          if (signed.error || !signed.data?.signedUrl) throw new Error("download unavailable");
+          downloadUrl = signed.data.signedUrl;
+        }
       }
       return json({ enabled: settings.auto_update_enabled !== false, version: String(manifest.version).replace(/^v/, ""), sha256: file.sha256, url: downloadUrl });
     }
@@ -400,7 +424,14 @@ Deno.serve(async (req) => {
         if(error)throw error;
         media.push(...(data??[])); if((data??[]).length<500)break;
       }
-      const broadcast_media=await Promise.all(media.map(async item=>{const {data,error}=await db.storage.from("face-photos").createSignedUrl(item.storage_path,3600);if(error)throw error;return {...item,url:data.signedUrl};}));
+      const { signDriveObjectUrl } = await import("../_shared/driveFileStore.ts");
+      const broadcast_media=await Promise.all(media.map(async item=>{
+        const driveUrl = await signDriveObjectUrl(db, "face-photos", item.storage_path, 3600).catch(() => null);
+        if (driveUrl) return {...item, url: driveUrl};
+        const {data,error}=await db.storage.from("face-photos").createSignedUrl(item.storage_path,3600);
+        if(error)throw error;
+        return {...item,url:data.signedUrl};
+      }));
       return json({
         broadcast_media,
         display: {

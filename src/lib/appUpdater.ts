@@ -5,13 +5,10 @@ import { ApkUpdater } from "capacitor-apk-updater";
 import { AppUpdate, AppUpdateAvailability } from "@capawesome/capacitor-app-update";
 
 import { getBackendConfig } from "@/lib/runtimeConfig";
+import { fetchAppDownloadsJson } from "@/lib/storageUrl";
 
 const SUPABASE_URL = getBackendConfig().url;
-const SUPABASE_ANON_KEY = getBackendConfig().anonKey;
 const STORAGE_BASE = `${SUPABASE_URL}/storage/v1/object`;
-// bucket app-downloads เป็น private — อ่านด้วย anon key ใน header (มี read policy สำหรับ anon)
-const VERSION_URL = `${STORAGE_BASE}/app-downloads/version.json`;
-const AUTH_HEADERS = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
 
 export interface AppUpdateManifest {
   versionCode: number;
@@ -43,9 +40,8 @@ function normalizeManifest(m: AppUpdateManifest): AppUpdateManifest {
 
 export async function fetchUpdateManifest(): Promise<AppUpdateManifest | null> {
   try {
-    const res = await fetch(`${VERSION_URL}?t=${Date.now()}`, { cache: "no-store", headers: AUTH_HEADERS });
-    if (!res.ok) return null;
-    return normalizeManifest((await res.json()) as AppUpdateManifest);
+    const data = await fetchAppDownloadsJson<AppUpdateManifest>("version.json");
+    return data ? normalizeManifest(data) : null;
   } catch {
     return null;
   }

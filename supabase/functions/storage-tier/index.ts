@@ -1,7 +1,31 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersWithCron as corsHeaders, preflight } from "../_shared/cors.ts";
-import { downloadFile, ensureFolderPath, uploadFile } from "../_shared/googleDrive.ts";
-
+import { deleteFile, downloadFile, driveFetch, ensureFolderPath, uploadFile } from "../_shared/googleDrive.ts";
+import {
+  ALLOWED_UPLOAD_MIME,
+  DRIVE_ROOT_FOLDER,
+  MAX_DIRECT_UPLOAD_BYTES,
+  MAX_INLINE_UPLOAD_BYTES,
+  PUBLIC_DRIVE_BUCKETS,
+  buildPublicDriveUrl,
+  canDeleteDriveObject,
+  canReadDriveObject,
+  canWriteDriveObject,
+  createResumableUploadSession,
+  getDriveFileMeta,
+  isPubliclyReadable,
+  isValidDriveId,
+  makeDriveFilePublic,
+  normalizeBucketName,
+  normalizeObjectPath,
+  putDriveObject,
+  recordEgressMeter,
+  recordInvocationMeter,
+  signDriveFetchToken,
+  verifyDriveFetchToken,
+} from "../_shared/driveFileStore.ts";
+import { getSecret } from "../_shared/getSecret.ts";
+import { secretKeys } from "../_shared/secretKeys.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 import { NEVER_OFFLOAD, verifyCopy } from "../_shared/storageSafety.ts";
 import { inventoryRows, storageFootprint } from "../_shared/storageInventory.ts";
@@ -11,6 +35,36 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+
+const USER_ACTIONS = new Set(["upload", "upload_session", "register_upload", "signed_url", "signed_urls", "list", "remove"]);
+
+async function getSigningSecret(): Promise<string> {
+  return (await getSecret(secretKeys.cron).catch(() => null)) || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+}
+
+async function resolveCallerUser(req: Request, admin: any): Promise<{ userId: string | null; roles: string[] }> {
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!token) return { userId: null, roles: [] };
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (serviceKey && token === serviceKey) {
+    return { userId: "service", roles: ["admin"] };
+  }
+  const { data, error } = await admin.auth.getUser(token);
+  if (error || !data?.user) return { userId: null, roles: [] };
+  const { data: rows } = await admin.from("user_roles").select("role").eq("user_id", data.user.id);
+  return { userId: data.user.id, roles: (rows ?? []).map((r: { role: string }) => r.role) };
+}
+
+function decodeBase64(b64: string, maxBytes: number): Uint8Array {
+  const clean = b64.includes(",") ? b64.split(",")[1] : b64;
+  if (!clean || clean.length > Math.ceil(maxBytes / 3) * 4 + 8) throw new Error("file too large for inline upload");
+  const bin = atob(clean);
+  if (bin.length > maxBytes) throw new Error("file too large for inline upload");
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return preflight(corsHeaders);
@@ -30,6 +84,10 @@ Deno.serve(async (req) => {
         bucket: url.searchParams.get("bucket"),
         path: url.searchParams.get("path"),
         id: url.searchParams.get("id"),
+        exp: url.searchParams.get("exp"),
+        sig: url.searchParams.get("sig"),
+        proxy: url.searchParams.get("proxy"),
+        redirect: url.searchParams.get("redirect"),
       };
     } else if (req.method === "POST") {
       const body = await req.json().catch(() => ({}));
@@ -37,15 +95,23 @@ Deno.serve(async (req) => {
       params = body;
     }
 
-    const publicBuckets = new Set(["app-downloads", "cms-images", "cms-logos", "garbage-images", "line-richmenu", "padlet-media", "pdf-templates", "print-templates", "certificate-assets"]);
-    if (action === "fetch" && !publicBuckets.has(String(params.bucket || "")) && !params.id) {
-      const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-      const { data: who } = token ? await supabaseAdmin.auth.getUser(token) : { data: { user: null } };
-      if (!who?.user) return json({ error: "Sign-in required" }, 401);
-    } else if (action !== "fetch" || !publicBuckets.has(String(params.bucket || "")) || params.id) {
+    const publicBuckets = PUBLIC_DRIVE_BUCKETS;
+    // Track function invocation count (fire-and-forget, never delays request)
+    recordInvocationMeter(supabaseAdmin, 1).catch(() => {});
+
+    let caller: { userId: string | null; roles: string[] } | null = null;
+    if (USER_ACTIONS.has(action)) {
+      caller = await resolveCallerUser(req, supabaseAdmin);
+      if (!caller.userId && !(action === "signed_url" && params.bucket && params.path && isPubliclyReadable(String(params.bucket), String(params.path))) && !(action === "signed_urls" && params.bucket && Array.isArray(params.paths) && params.paths.every((p: string) => isPubliclyReadable(String(params.bucket), String(p))))) {
+        return json({ error: "Sign-in required" }, 401);
+      }
+    } else if (action === "fetch") {
+      // Authorized inside fetch handler below (public, signed HMAC token, or bearer JWT).
+    } else {
       const denied = await requireCronOrAdmin(req, corsHeaders);
       if (denied) return denied;
     }
+
     const verifyDrive = async (id: string, source: Uint8Array) => {
       const response = await downloadFile(id);
       if (!response.ok) throw new Error(`Drive verification failed [${response.status}]`);
@@ -53,21 +119,271 @@ Deno.serve(async (req) => {
     };
 
     // -------------------------------------------------------------
-    // 1. ACTION: FETCH (Stream file directly from Drive)
+    // 0a. ACTION: UPLOAD (Inline <= 12 MB directly to Google Drive)
+    // -------------------------------------------------------------
+    if (action === "upload") {
+      const bucket = normalizeBucketName(params.bucket);
+      const path = normalizeObjectPath(params.path);
+      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+        return json({ error: "Forbidden" }, 403);
+      }
+      const contentType = String(params.contentType || "application/octet-stream").split(";")[0].trim().toLowerCase();
+      if (!ALLOWED_UPLOAD_MIME.has(contentType)) {
+        return json({ error: `Unsupported file type: ${contentType}` }, 400);
+      }
+      const bytes = decodeBase64(String(params.base64 || ""), MAX_INLINE_UPLOAD_BYTES);
+      const result = await putDriveObject(supabaseAdmin, {
+        bucket,
+        path,
+        bytes,
+        contentType,
+        upsert: params.upsert !== false,
+      });
+      const signingSecret = await getSigningSecret();
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      const signedUrl = result.publicUrl ?? `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/storage-tier?action=fetch&bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(path)}&exp=${exp}&sig=${encodeURIComponent(await signDriveFetchToken(signingSecret, bucket, path, exp))}`;
+      return json({ success: true, bucket, path, driveFileId: result.driveFileId, webViewLink: result.webViewLink, publicUrl: result.publicUrl, signedUrl, size: result.size });
+    }
+
+    // -------------------------------------------------------------
+    // 0b. ACTION: UPLOAD_SESSION (Resumable direct browser -> Drive)
+    // -------------------------------------------------------------
+    if (action === "upload_session") {
+      const bucket = normalizeBucketName(params.bucket);
+      const path = normalizeObjectPath(params.path);
+      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+        return json({ error: "Forbidden" }, 403);
+      }
+      const contentType = String(params.contentType || "application/octet-stream").split(";")[0].trim().toLowerCase();
+      if (!ALLOWED_UPLOAD_MIME.has(contentType)) {
+        return json({ error: `Unsupported file type: ${contentType}` }, 400);
+      }
+      const sizeBytes = Number(params.sizeBytes || 0);
+      if (sizeBytes < 0 || sizeBytes > MAX_DIRECT_UPLOAD_BYTES) {
+        return json({ error: "File exceeds maximum upload size (200 MB)" }, 400);
+      }
+      const origin = req.headers.get("origin") || undefined;
+      const session = await createResumableUploadSession({ bucket, path, contentType, sizeBytes: sizeBytes || undefined, origin });
+      return json({ success: true, bucket, path, uploadUrl: session.uploadUrl, folderId: session.folderId });
+    }
+
+    // -------------------------------------------------------------
+    // 0c. ACTION: REGISTER_UPLOAD (Verify resumable upload & register)
+    // -------------------------------------------------------------
+    if (action === "register_upload") {
+      const bucket = normalizeBucketName(params.bucket);
+      const path = normalizeObjectPath(params.path);
+      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+        return json({ error: "Forbidden" }, 403);
+      }
+      const driveFileId = String(params.driveFileId || "");
+      if (!isValidDriveId(driveFileId)) return json({ error: "Invalid driveFileId" }, 400);
+
+      const expectedFolderId = await ensureFolderPath([DRIVE_ROOT_FOLDER, bucket, ...path.split("/").slice(0, -1)]);
+      const meta = await getDriveFileMeta(driveFileId);
+      if (!meta || meta.trashed || !(meta.parents || []).includes(expectedFolderId)) {
+        return json({ error: "Uploaded file not found in expected Drive folder" }, 400);
+      }
+      const sizeBytes = Number(meta.size || 0);
+      if (params.sizeBytes != null && Number(params.sizeBytes) > 0 && sizeBytes !== Number(params.sizeBytes)) {
+        return json({ error: "Uploaded file size mismatch" }, 400);
+      }
+      const mime = meta.mimeType || String(params.contentType || "application/octet-stream");
+      const isPublic = isPubliclyReadable(bucket, path);
+      if (isPublic) await makeDriveFilePublic(driveFileId).catch(() => {});
+
+      const { data: existing } = await supabaseAdmin
+        .from("cold_storage_registry")
+        .select("drive_file_id")
+        .eq("bucket_name", bucket)
+        .eq("file_path", path)
+        .maybeSingle();
+
+      const webViewLink = meta.webViewLink || `https://drive.google.com/file/d/${driveFileId}/view`;
+      const { error: regErr } = await supabaseAdmin.from("cold_storage_registry").upsert(
+        {
+          bucket_name: bucket,
+          file_path: path,
+          drive_file_id: driveFileId,
+          drive_web_link: webViewLink,
+          mime_type: mime,
+          size_bytes: sizeBytes,
+          offloaded_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "bucket_name,file_path" },
+      );
+      if (regErr) return json({ error: regErr.message }, 500);
+      if (existing?.drive_file_id && existing.drive_file_id !== driveFileId) {
+        await deleteFile(existing.drive_file_id).catch(() => {});
+      }
+      return json({
+        success: true,
+        bucket,
+        path,
+        driveFileId,
+        webViewLink,
+        publicUrl: isPublic ? buildPublicDriveUrl(driveFileId, mime) : null,
+        size: sizeBytes,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // 0d. ACTION: SIGNED_URL / SIGNED_URLS
+    // -------------------------------------------------------------
+    if (action === "signed_url" || action === "signed_urls") {
+      const bucket = normalizeBucketName(params.bucket);
+      const rawPaths: string[] = action === "signed_urls"
+        ? (Array.isArray(params.paths) ? params.paths.map(String) : [])
+        : [String(params.path || "")];
+      const expiresIn = Math.min(Math.max(Number(params.expiresIn || 3600), 60), 86400);
+      const exp = Math.floor(Date.now() / 1000) + expiresIn;
+      const secret = await getSigningSecret();
+      const base = supabaseUrl.replace(/\/+$/, "");
+
+      const normPaths = rawPaths.map((p) => normalizeObjectPath(p));
+      for (const p of normPaths) {
+        if (!canReadDriveObject(bucket, p, caller!.userId, caller!.roles)) {
+          return json({ error: "Forbidden" }, 403);
+        }
+      }
+
+      const { data: rows, error: regErr } = await supabaseAdmin
+        .from("cold_storage_registry")
+        .select("file_path, drive_file_id, mime_type")
+        .eq("bucket_name", bucket)
+        .in("file_path", normPaths);
+      if (regErr) return json({ error: regErr.message }, 500);
+      const byPath = new Map<string, any>((rows || []).map((r: any) => [r.file_path, r]));
+
+      const results = await Promise.all(normPaths.map(async (p) => {
+        const row = byPath.get(p);
+        if (!row?.drive_file_id) return { path: p, signedUrl: null, error: "Object not found" };
+        if (isPubliclyReadable(bucket, p)) {
+          return { path: p, signedUrl: buildPublicDriveUrl(row.drive_file_id, row.mime_type), error: null };
+        }
+        const sig = await signDriveFetchToken(secret, bucket, p, exp);
+        return {
+          path: p,
+          signedUrl: `${base}/functions/v1/storage-tier?action=fetch&bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(p)}&exp=${exp}&sig=${encodeURIComponent(sig)}`,
+          error: null,
+        };
+      }));
+
+      if (action === "signed_url") {
+        const one = results[0];
+        if (!one?.signedUrl) return json({ error: one?.error || "Object not found" }, 404);
+        return json({ signedUrl: one.signedUrl, path: one.path });
+      }
+      return json({ signedUrls: results });
+    }
+
+    // -------------------------------------------------------------
+    // 0e. ACTION: LIST (DB-backed from cold_storage_registry — instant!)
+    // -------------------------------------------------------------
+    if (action === "list") {
+      const bucket = normalizeBucketName(params.bucket);
+      const prefix = params.prefix ? `${normalizeObjectPath(params.prefix)}/` : "";
+      if (!canReadDriveObject(bucket, prefix || "_list", caller!.userId, caller!.roles)) {
+        return json({ error: "Forbidden" }, 403);
+      }
+      const limit = Math.min(Math.max(Number(params.limit || 100), 1), 1000);
+      const offset = Math.max(Number(params.offset || 0), 0);
+      let q = supabaseAdmin
+        .from("cold_storage_registry")
+        .select("id, file_path, mime_type, size_bytes, offloaded_at, updated_at")
+        .eq("bucket_name", bucket)
+        .order("file_path", { ascending: true })
+        .range(offset, offset + limit - 1);
+      if (prefix) q = q.like("file_path", `${prefix}%`);
+      const { data, error } = await q;
+      if (error) return json({ error: error.message }, 500);
+      const seenFolders = new Set<string>();
+      const items: any[] = [];
+      for (const r of data || []) {
+        const rest = prefix ? String(r.file_path).slice(prefix.length) : String(r.file_path);
+        const slash = rest.indexOf("/");
+        if (slash >= 0) {
+          const folder = rest.slice(0, slash);
+          if (!seenFolders.has(folder)) {
+            seenFolders.add(folder);
+            items.push({ name: folder, id: null, updated_at: null, created_at: null, metadata: null });
+          }
+        } else {
+          items.push({
+            name: rest,
+            id: r.id,
+            updated_at: r.updated_at || r.offloaded_at,
+            created_at: r.offloaded_at,
+            metadata: { size: Number(r.size_bytes || 0), mimetype: r.mime_type || "application/octet-stream" },
+          });
+        }
+      }
+      return json({ items });
+    }
+
+    // -------------------------------------------------------------
+    // 0f. ACTION: REMOVE
+    // -------------------------------------------------------------
+    if (action === "remove") {
+      const bucket = normalizeBucketName(params.bucket);
+      const rawPaths = Array.isArray(params.paths) ? params.paths.map(String) : [];
+      if (rawPaths.length === 0) return json({ removed: [] });
+      const normPaths = rawPaths.map((p) => normalizeObjectPath(p));
+      for (const p of normPaths) {
+        if (!canDeleteDriveObject(bucket, p, caller!.userId, caller!.roles)) {
+          return json({ error: "Forbidden" }, 403);
+        }
+      }
+      const { data: rows, error } = await supabaseAdmin
+        .from("cold_storage_registry")
+        .select("id, file_path, drive_file_id")
+        .eq("bucket_name", bucket)
+        .in("file_path", normPaths);
+      if (error) return json({ error: error.message }, 500);
+      const removed: string[] = [];
+      for (const row of rows || []) {
+        await deleteFile(row.drive_file_id).catch((e) => console.warn("drive delete:", e?.message || e));
+        await supabaseAdmin.from("cold_storage_registry").delete().eq("id", row.id);
+        removed.push(row.file_path);
+      }
+      return json({ success: true, removed });
+    }
+
+    // -------------------------------------------------------------
+    // 1. ACTION: FETCH (Redirect public files to Drive CDN; stream private w/ auth or HMAC)
     // -------------------------------------------------------------
     if (action === "fetch") {
-      const { bucket, path, id } = params;
+      const { bucket, path, id, exp, sig, proxy, redirect } = params;
       let registryRow: any = null;
 
       if (id) {
+        const denied = await requireCronOrAdmin(req, corsHeaders);
+        if (denied) return denied;
         const { data } = await supabaseAdmin.from("cold_storage_registry").select("*").eq("id", id).maybeSingle();
         registryRow = data;
       } else if (bucket && path) {
+        const normBucket = normalizeBucketName(bucket);
+        const normPath = normalizeObjectPath(path);
+        const isPub = isPubliclyReadable(normBucket, normPath);
+        if (!isPub) {
+          // Allow either valid short-lived HMAC signature OR authenticated authorized JWT.
+          const hasValidSig = sig && exp
+            ? await verifyDriveFetchToken(await getSigningSecret(), normBucket, normPath, Number(exp), String(sig))
+            : false;
+          if (!hasValidSig) {
+            const who = await resolveCallerUser(req, supabaseAdmin);
+            if (!who.userId) return json({ error: "Sign-in required" }, 401);
+            if (!canReadDriveObject(normBucket, normPath, who.userId, who.roles)) {
+              return json({ error: "Forbidden" }, 403);
+            }
+          }
+        }
         const { data } = await supabaseAdmin
           .from("cold_storage_registry")
           .select("*")
-          .eq("bucket_name", bucket)
-          .eq("file_path", path)
+          .eq("bucket_name", normBucket)
+          .eq("file_path", normPath)
           .maybeSingle();
         registryRow = data;
       }
@@ -76,20 +392,47 @@ Deno.serve(async (req) => {
         return json({ error: "File not found in cold storage registry" }, 404);
       }
 
-      const driveRes = await downloadFile(registryRow.drive_file_id);
-      if (!driveRes.ok) {
+      const isPub = isPubliclyReadable(registryRow.bucket_name, registryRow.file_path);
+      // Save Supabase egress: redirect public image/media reads straight to Drive CDN unless caller asks for proxy=1.
+      if (isPub && proxy !== "1" && redirect !== "0" && req.method === "GET") {
+        await makeDriveFilePublic(registryRow.drive_file_id).catch(() => {});
+        const target = buildPublicDriveUrl(registryRow.drive_file_id, registryRow.mime_type);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            ...corsHeaders,
+            Location: target,
+            "Cache-Control": "public, max-age=3600",
+          },
+        });
+      }
+
+      const rangeHeader = req.headers.get("range");
+      const driveRes = rangeHeader
+        ? await driveFetch(`/drive/v3/files/${registryRow.drive_file_id}?alt=media&supportsAllDrives=true`, { headers: { Range: rangeHeader } })
+        : await downloadFile(registryRow.drive_file_id);
+      if (!driveRes.ok && driveRes.status !== 206) {
         return json({ error: `Failed to download from Drive [${driveRes.status}]` }, driveRes.status);
       }
 
+      const contentLength = Number(driveRes.headers.get("content-length") || registryRow.size_bytes || 0);
+      if (contentLength > 0) recordEgressMeter(supabaseAdmin, contentLength).catch(() => {});
+
       const contentType = registryRow.mime_type || driveRes.headers.get("content-type") || "application/octet-stream";
+      const respHeaders: Record<string, string> = {
+        ...corsHeaders,
+        "Content-Type": contentType,
+        "Cache-Control": isPub ? "public, max-age=86400" : "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": `inline; filename="${encodeURIComponent(registryRow.file_path.split("/").pop() || "file")}"`,
+      };
+      if (driveRes.headers.get("content-length")) respHeaders["Content-Length"] = driveRes.headers.get("content-length")!;
+      if (driveRes.headers.get("content-range")) respHeaders["Content-Range"] = driveRes.headers.get("content-range")!;
+      if (driveRes.headers.get("accept-ranges")) respHeaders["Accept-Ranges"] = driveRes.headers.get("accept-ranges")!;
+
       return new Response(driveRes.body, {
-        status: 200,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": contentType,
-          "Cache-Control": publicBuckets.has(registryRow.bucket_name) ? "public, max-age=300" : "private, no-store",
-          "Content-Disposition": `inline; filename="${encodeURIComponent(registryRow.file_path.split("/").pop() || "file")}"`,
-        },
+        status: driveRes.status,
+        headers: respHeaders,
       });
     }
 

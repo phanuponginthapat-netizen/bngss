@@ -153,7 +153,7 @@ jobs:
         working-directory: android
         env:
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dlkyxvhnnffblerwedjz.supabase.co' }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
         run: |
           if [ -z "$CI_UPLOAD_TOKEN" ]; then
             echo "::warning::CI_UPLOAD_TOKEN secret is missing — ข้ามการอัปโหลดขึ้นเว็บ (GitHub Release ยังทำงาน)"
@@ -188,5 +188,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dlkyxvhnnffblerwedjz.supabase.co' }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
         run: bash scripts/ci/publish-release.sh android "BNG Smart (Android)" "${APP_VERSION_NAME}-${APP_VERSION_CODE}" /tmp/rel/bngss-app.apk

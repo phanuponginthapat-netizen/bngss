@@ -14,17 +14,17 @@ log() { echo -e "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 KIOSK_ORIGIN="${KIOSK_ORIGIN:-https://bngss.lovable.app}"
-CMS_SUPABASE_URL="${CMS_SUPABASE_URL:-https://dlkyxvhnnffblerwedjz.supabase.co}"
-CMS_SUPABASE_ANON="${CMS_SUPABASE_ANON:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRsa3l4dmhubmZmYmxlcndlZGp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQzNjY5MTIsImV4cCI6MjA5OTk0MjkxMn0.bQqqX3veJ_pGr9fSa0a-bKIS-w7UmR569a2xDZQ6Cx4}"
+CMS_SUPABASE_URL="${CMS_SUPABASE_URL:-https://xgochomleomzyasmtjjm.supabase.co}"
+CMS_SUPABASE_ANON="${CMS_SUPABASE_ANON:-sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6}"
 
 log "▶ ดึง branding จาก CMS ..."
 CMS_JSON=$(curl -sf --max-time 10 "$CMS_SUPABASE_URL/functions/v1/ext-config" \
-  -H "apikey: $CMS_SUPABASE_ANON" -H "Authorization: Bearer $CMS_SUPABASE_ANON" 2>/dev/null || echo '{}')
+  -H "apikey: $CMS_SUPABASE_ANON" 2>/dev/null || echo '{}')
 
 if [[ "$(echo -n "$CMS_JSON" | wc -c)" -lt 20 ]]; then
   _rows=$(curl -sf --max-time 10 \
     "$CMS_SUPABASE_URL/rest/v1/cms_settings?select=key,value&key=in.(school_name,app_name,school_logo,school_logo_512,app_favicon_url,theme_color,primary_color)" \
-    -H "apikey: $CMS_SUPABASE_ANON" -H "Authorization: Bearer $CMS_SUPABASE_ANON" 2>/dev/null || echo '[]')
+    -H "apikey: $CMS_SUPABASE_ANON" 2>/dev/null || echo '[]')
   CMS_JSON=$(python3 -c "import sys,json
 rows=json.loads(sys.stdin.read() or '[]')
 print(json.dumps({r['key']: r.get('value') or '' for r in rows if r.get('key')}))" <<<"$_rows" 2>/dev/null || echo '{}')

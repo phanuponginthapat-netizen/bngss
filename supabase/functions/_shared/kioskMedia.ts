@@ -1,4 +1,6 @@
-// Re-sign stored media against the active backend; never save or serve expiring links.
+import { signDriveObjectUrl } from "./driveFileStore.ts";
+
+// Re-sign stored media against Google Drive (or active Storage fallback); never save or serve expiring links.
 // Stored values are either a private object path ("scans/2026-11-13/x.jpg"),
 // a storage URL from any backend (public / signed / authenticated), or a data URL.
 export async function kioskMediaUrl(db: any, raw: unknown, defaultBucket = "face-photos"): Promise<string | null> {
@@ -19,6 +21,8 @@ export async function kioskMediaUrl(db: any, raw: unknown, defaultBucket = "face
   }
   path = path.replace(/^\/+/, "");
   if (!bucket || !path) return null;
+  const driveUrl = await signDriveObjectUrl(db, bucket, path, 3600).catch(() => null);
+  if (driveUrl) return driveUrl;
   const { data, error } = await db.storage.from(bucket).createSignedUrl(path, 3600);
   if (error || !data?.signedUrl) return null;
   return data.signedUrl;

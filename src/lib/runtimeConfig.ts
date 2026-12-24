@@ -23,9 +23,9 @@ const LS_KEY = "bng.backend.config";
  * Active hosted backend. Legacy per-browser school settings must not override recovery.
  */
 export const CANONICAL_BACKEND = {
-  url: "https://dlkyxvhnnffblerwedjz.supabase.co",
-  anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRsa3l4dmhubmZmYmxlcndlZGp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQzNjY5MTIsImV4cCI6MjA5OTk0MjkxMn0.bQqqX3veJ_pGr9fSa0a-bKIS-w7UmR569a2xDZQ6Cx4",
-  projectId: "dlkyxvhnnffblerwedjz",
+  url: "https://xgochomleomzyasmtjjm.supabase.co",
+  anonKey: "sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6",
+  projectId: "xgochomleomzyasmtjjm",
 } as const;
 
 /** Reject the restricted source backend during Cloud recovery. */
@@ -60,7 +60,7 @@ function readLocal(): Partial<BackendConfig> {
     if (isBlockedBackendUrl(parsed.url)) {
       // Discard the restricted school override, preserving the original backend data.
       localStorage.removeItem(LS_KEY);
-      console.warn("[backend] ล้างการเชื่อมต่อเดิมและใช้ Lovable Cloud");
+      console.warn("[backend] ล้างการเชื่อมต่อเดิมและใช้ backend หลัก");
       return {};
     }
     return parsed;
@@ -114,15 +114,14 @@ export function isLocalInstall(): boolean {
 }
 
 export function getBackendConfig(): BackendConfig {
-  // Recovery uses a single hosted backend; stale installer/browser settings cannot
-  // split authentication, CMS and school records across projects.
+  // Single hosted Supabase Free Tier backend with Google Drive as the primary file store.
   readLocal();
   const env = readEnv();
   return {
     ...CANONICAL_BACKEND,
     anonKey: env.url?.replace(/\/+$/, "") === CANONICAL_BACKEND.url && env.anonKey
       ? env.anonKey : CANONICAL_BACKEND.anonKey,
-    storageProvider: "supabase",
+    storageProvider: "gdrive",
   };
 }
 

@@ -123,12 +123,8 @@ export const uploadPublicFileWithFallback = async (
 ): Promise<UploadFallbackResult> => {
   const path = sanitizeStorageKey(rawPath);
 
-  // โหมด Google Drive: เก็บไฟล์บน Drive แทน Supabase Storage
-  if (isGoogleDriveStorage()) {
-    const res = await uploadToDrive(`${bucket}/${path}`, file, { contentType: options?.contentType });
-    return { path: res.publicUrl, publicUrl: res.publicUrl, usedFallback: true };
-  }
-
+  // When storageProvider is "gdrive", supabase.storage.from() transparently stores in Google Drive
+  // via storage-tier and indexes the object in cold_storage_registry.
   const { error } = await supabase.storage.from(bucket).upload(path, file, options);
 
   if (!error) {
@@ -136,11 +132,11 @@ export const uploadPublicFileWithFallback = async (
     return { path, publicUrl: data.publicUrl, usedFallback: false };
   }
 
-  if (CMS_ADMIN_BUCKETS.has(bucket) && isStoragePermissionError(error)) {
+  if (!isGoogleDriveStorage() && CMS_ADMIN_BUCKETS.has(bucket) && isStoragePermissionError(error)) {
     return uploadCmsImageViaBackend(bucket, path, file, options);
   }
 
-   if (!isStorageSchemaError(error)) {
+  if (!isStorageSchemaError(error)) {
     throw error;
   }
 
@@ -155,11 +151,6 @@ export const uploadPrivateFileWithFallback = async (
   options?: Parameters<ReturnType<typeof supabase.storage.from>["upload"]>[2]
 ): Promise<{ path: string; usedFallback: boolean }> => {
   const path = sanitizeStorageKey(rawPath);
-
-  if (isGoogleDriveStorage()) {
-    const res = await uploadToDrive(`${bucket}/${path}`, file, { contentType: options?.contentType, public: false });
-    return { path: res.webViewLink || res.publicUrl, usedFallback: true };
-  }
 
   const { error } = await supabase.storage.from(bucket).upload(path, file, options);
 

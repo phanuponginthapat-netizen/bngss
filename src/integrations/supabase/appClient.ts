@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { getBackendConfig } from '@/lib/runtimeConfig';
 import { createFlowFetch } from '@/lib/requestFlow';
+import { createDriveFirstStorage } from '@/lib/driveFirstStorage';
 
 const cfg = getBackendConfig();
 
@@ -63,6 +64,14 @@ export const supabase = createClient<Database>(
     },
   },
 );
+
+if (cfg.storageProvider === 'gdrive') {
+  const driveStorage = createDriveFirstStorage(supabase);
+  Object.defineProperty(supabase, 'storage', {
+    get: () => driveStorage,
+    configurable: true,
+  });
+}
 
 // แก้ Edge Function non-2xx ให้โชว์ error จริงจาก body (แทน "Edge Function returned a non-2xx")
 const _origInvoke = supabase.functions.invoke.bind(supabase.functions);

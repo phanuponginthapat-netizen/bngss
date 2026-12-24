@@ -1,0 +1,115 @@
+name: Supabase Weekly Backup
+
+# Supabase Free has no downloadable backups, so this job dumps the database
+# every week, encrypts it, and stores it in the school's Shared Drive.
+# Dumps are encrypted with BACKUP_PASSPHRASE because this repository is public;
+# nothing unencrypted is ever uploaded as a workflow artifact.
+#
+# Required repo secrets (job skips quietly until all exist):
+#   SUPABASE_DB_URL              postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres (session pooler)
+#   GOOGLE_SERVICE_ACCOUNT_JSON  service account that is a Content manager of the Shared Drive
+#   BACKUP_DRIVE_FOLDER_ID       folder id inside the Shared Drive
+#   BACKUP_PASSPHRASE            long random passphrase (keep a copy offline; needed to restore)
+on:
+  schedule:
+    - cron: "30 19 * * 6" # Sunday 02:30 Bangkok
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      SA_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      FOLDER_ID: ${{ secrets.BACKUP_DRIVE_FOLDER_ID }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      KEEP: "12" # weekly dumps kept in Drive (~3 months)
+    steps:
+      - name: Check configuration
+        id: cfg
+        run: |
+          if [ -z "$DB_URL" ] || [ -z "$SA_JSON" ] || [ -z "$FOLDER_ID" ] || [ -z "$PASSPHRASE" ]; then
+            echo "Backup secrets not set yet; skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install PostgreSQL 17 client
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          pip install --quiet google-auth requests
+
+      - name: Dump, verify and encrypt
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          STAMP=$(TZ=Asia/Bangkok date +%Y%m%d-%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          # Schemas owned by the project (public + auth users + storage metadata).
+          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" -Fc --no-owner --no-privileges \
+            -n public -n auth -n storage -f "db-$STAMP.dump"
+          # A dump that cannot be listed is not a backup.
+          /usr/lib/postgresql/17/bin/pg_restore -l "db-$STAMP.dump" > /dev/null
+          sha256sum "db-$STAMP.dump" | cut -d' ' -f1 > sha.txt
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASSPHRASE" \
+            --symmetric --cipher-algo AES256 -o "db-$STAMP.dump.gpg" "db-$STAMP.dump"
+          rm -f "db-$STAMP.dump"
+          ls -l "db-$STAMP.dump.gpg"
+
+      - name: Upload to Shared Drive and prune old dumps
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          python - <<'PY'
+          import json, os, hashlib, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["SA_JSON"]), scopes=["https://www.googleapis.com/auth/drive"])
+          creds.refresh(Request())
+          H = {"Authorization": f"Bearer {creds.token}"}
+          folder = os.environ["FOLDER_ID"]
+          name = f"db-{os.environ['STAMP']}.dump.gpg"
+          data = open(name, "rb").read()
+          md5 = hashlib.md5(data).hexdigest()
+
+          init = requests.post(
+              "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true",
+              headers={**H, "Content-Type": "application/json; charset=UTF-8"},
+              json={"name": name, "parents": [folder],
+                    "description": "sha256(plain)=" + open("sha.txt").read().strip()})
+          init.raise_for_status()
+          up = requests.put(init.headers["Location"], data=data,
+                            params={"fields": "id,size,md5Checksum"})
+          up.raise_for_status()
+          meta = up.json()
+          # Byte-level check: Drive must report the same size and MD5 we sent.
+          if int(meta["size"]) != len(data) or meta["md5Checksum"] != md5:
+              raise SystemExit(f"Drive copy mismatch: {meta}")
+          print("uploaded", meta["id"], meta["size"], "bytes")
+
+          q = f"'{folder}' in parents and name contains 'db-' and trashed=false"
+          files = requests.get("https://www.googleapis.com/drive/v3/files", headers=H, params={
+              "q": q, "orderBy": "name desc", "pageSize": 200, "fields": "files(id,name)",
+              "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}).json().get("files", [])
+          keep = int(os.environ["KEEP"])
+          for f in files[keep:]:
+              requests.delete(f"https://www.googleapis.com/drive/v3/files/{f['id']}",
+                              headers=H, params={"supportsAllDrives": "true"}).raise_for_status()
+              print("pruned", f["name"])
+          PY

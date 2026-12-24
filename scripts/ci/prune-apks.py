@@ -17,7 +17,7 @@ def main():
     product, current = sys.argv[1:3]
     if product not in ("android", "scanner", "facegate"):
         raise ValueError("Invalid product")
-    base = os.environ.get("SUPABASE_URL", "https://dlkyxvhnnffblerwedjz.supabase.co").rstrip("/")
+    base = os.environ.get("SUPABASE_URL", "https://xgochomleomzyasmtjjm.supabase.co").rstrip("/")
     token = os.environ["CI_UPLOAD_TOKEN"]
     def call(body):
         req = urllib.request.Request(base + "/functions/v1/ci-storage", data=json.dumps(body).encode(),

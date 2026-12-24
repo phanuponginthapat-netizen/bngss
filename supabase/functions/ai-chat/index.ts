@@ -103,8 +103,12 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
       const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
       const ext = m[2] === "jpeg" ? "jpg" : m[2];
       const path = `${identifier}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
-      const up = await sb.storage.from("ai-chat-images").upload(path, bytes, { contentType: m[1] });
-      if (up.error) return json(500, { error: "บันทึกภาพไม่สำเร็จ" });
+      const { putDriveObject } = await import("../_shared/driveFileStore.ts");
+      try {
+        await putDriveObject(sb, { bucket: "ai-chat-images", path, bytes, contentType: m[1], upsert: false });
+      } catch {
+        return json(500, { error: "บันทึกภาพไม่สำเร็จ" });
+      }
       const now = Date.now();
       const { error: logErr } = await sb.from("ai_chat_logs").insert([
         { user_id: identifier, role: "user", content: `🎨 สร้างรูป: ${lastUserMsg}`.slice(0, 4000), model: "lovable-image", created_at: new Date(now).toISOString() },
@@ -532,8 +536,8 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
           const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
           const extension = mime === "image/jpeg" ? "jpg" : mime.split("/")[1];
           const path = `${identifier}/${crypto.randomUUID()}.${extension}`;
-          const { error } = await sb.storage.from("ai-chat-images").upload(path, bytes, { contentType: mime });
-          if (error) throw error;
+          const { putDriveObject } = await import("../_shared/driveFileStore.ts");
+          await putDriveObject(sb, { bucket: "ai-chat-images", path, bytes, contentType: mime, upsert: false });
           return path;
         });
         const rows = chatHistoryRows(identifier, lastUser, storedContent, result.model || null, sessionId, baseCreatedAt);

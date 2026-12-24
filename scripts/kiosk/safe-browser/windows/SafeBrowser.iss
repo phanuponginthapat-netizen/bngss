@@ -137,7 +137,7 @@ begin
   if CurStep = ssPostInstall then
   begin
     Body := 'SAFEBROWSER_HOME_URL=https://bngss.online' + #13#10 +
-            'SAFEBROWSER_CLOUD_URL=https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1' + #13#10;
+            'SAFEBROWSER_CLOUD_URL=https://xgochomleomzyasmtjjm.supabase.co/functions/v1' + #13#10;
     if Trim(KeyPage.Values[0]) <> '' then
       Body := Body + 'SAFEBROWSER_DEVICE_KEY=' + Trim(KeyPage.Values[0]) + #13#10;
     if ModePage.SelectedValueIndex = 1 then Body := Body + 'SAFEBROWSER_KIOSK=0' + #13#10;

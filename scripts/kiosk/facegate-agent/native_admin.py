@@ -11,7 +11,7 @@ from enrollment_quality import quality_error
 from native_admin_ui import ADMIN_HTML
 
 # Public client key, not a private credential.
-PUBLIC_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRsa3l4dmhubmZmYmxlcndlZGp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQzNjY5MTIsImV4cCI6MjA5OTk0MjkxMn0.bQqqX3veJ_pGr9fSa0a-bKIS-w7UmR569a2xDZQ6Cx4'
+PUBLIC_KEY = 'sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6'
 
 
 def create_router(cloud_url, embed, read_card, sync, device_key='', settings_read=None, settings_write=None, power_control=None, diagnostics=None):

@@ -1,7 +1,7 @@
 """School site links are not API endpoints; normalize shipped installer settings."""
 from urllib.parse import urlparse
 
-MANAGED_API = 'https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1'
+MANAGED_API = 'https://xgochomleomzyasmtjjm.supabase.co/functions/v1'
 SCHOOL_HOSTS = {'bngss.online','www.bngss.online','bngss.lovable.app'}
 
 def cloud_api_url(raw):

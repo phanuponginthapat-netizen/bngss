@@ -51,7 +51,7 @@ def load_env() -> dict[str, str]:
 
 CFG = load_env()
 HOME_URL = CFG.get("SAFEBROWSER_HOME_URL", "https://bngss.online")
-CLOUD_URL = CFG.get("SAFEBROWSER_CLOUD_URL", "https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1").rstrip("/")
+CLOUD_URL = CFG.get("SAFEBROWSER_CLOUD_URL", "https://xgochomleomzyasmtjjm.supabase.co/functions/v1").rstrip("/")
 KIOSK = CFG.get("SAFEBROWSER_KIOSK", "1") != "0"
 # auto = ใช้ Chrome ปกติของเครื่องถ้ามี (ส่วนขยายที่ติดตั้งจาก ZIP อยู่ในโปรไฟล์ปกติ) ไม่งั้นใช้ตัวที่แถมมา
 BROWSER_MODE = CFG.get("SAFEBROWSER_BROWSER", "auto").strip().lower()

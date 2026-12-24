@@ -11,7 +11,7 @@ try {
     if ($_ -match '^([^#=]+)=(.*)$') { $config[$Matches[1]] = $Matches[2] }
   }
   if ($config['FACEGATE_AUTO_UPDATE'] -eq '0' -or -not $config['FACEGATE_DEVICE_KEY']) { exit }
-  if (-not $config['FACEGATE_CLOUD_URL']) { $config['FACEGATE_CLOUD_URL']='https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1' }
+  if (-not $config['FACEGATE_CLOUD_URL']) { $config['FACEGATE_CLOUD_URL']='https://xgochomleomzyasmtjjm.supabase.co/functions/v1' }
   $port = if ($config['FACEGATE_PORT']) { $config['FACEGATE_PORT'] } else { '8899' }
   $healthUrl = "http://127.0.0.1:$port/health"
   $health = Invoke-RestMethod $healthUrl -TimeoutSec 5

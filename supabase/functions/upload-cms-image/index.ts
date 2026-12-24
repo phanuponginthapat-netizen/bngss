@@ -3,6 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { corsHeaders } from "../_shared/cors.ts";
+import { putDriveObject } from "../_shared/driveFileStore.ts";
 
 const ALLOWED_BUCKETS = new Set([
   "cms", "cms-images", "public-assets", "avatars", "news", "documents",
@@ -54,14 +55,16 @@ Deno.serve(async (req) => {
     const bytes = decodeBase64(String(body.base64));
     if (bytes.byteLength > 15 * 1024 * 1024) return json({ error: "ไฟล์ใหญ่เกิน 15MB" }, 413);
 
-    const { error: upErr } = await admin.storage.from(bucket).upload(path, bytes, {
+    const uploaded = await putDriveObject(admin, {
+      bucket,
+      path,
+      bytes,
       contentType: String(body?.contentType || "application/octet-stream"),
       upsert: canOverwrite && body?.upsert !== false,
     });
-    if (upErr) return json({ error: upErr.message }, 400);
-
-    const { data: pub } = admin.storage.from(bucket).getPublicUrl(path);
-    return json({ path, publicUrl: pub.publicUrl });
+    const base = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+    const fallbackUrl = `${base}/functions/v1/storage-tier?action=fetch&bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(path)}`;
+    return json({ path, publicUrl: uploaded.publicUrl || fallbackUrl, driveFileId: uploaded.driveFileId });
   } catch (e) {
     return json({ error: String(e) }, 500);
   }

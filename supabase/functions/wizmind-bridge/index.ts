@@ -120,10 +120,18 @@ Deno.serve(async (req) => {
   const safeCam = cameraId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "cam";
   const path = `${day}/${safeCam}/${now.getTime()}-${crypto.randomUUID().slice(0, 8)}.${extFor(mime)}`;
 
-  const { error: upErr } = await admin.storage
-    .from("camera-events")
-    .upload(path, bytes, { contentType: mime, upsert: false, cacheControl: "60" });
-  if (upErr) return json({ error: "upload_failed", detail: upErr.message }, 500);
+  const { putDriveObject, signDriveObjectUrl } = await import("../_shared/driveFileStore.ts");
+  try {
+    await putDriveObject(admin, {
+      bucket: "camera-events",
+      path,
+      bytes,
+      contentType: mime,
+      upsert: false,
+    });
+  } catch (upErr: any) {
+    return json({ error: "upload_failed", detail: String(upErr?.message || upErr) }, 500);
+  }
 
   const { data: row, error: insErr } = await admin
     .from("camera_face_events")
@@ -142,14 +150,14 @@ Deno.serve(async (req) => {
   if (insErr) return json({ error: "insert_failed", detail: insErr.message }, 500);
 
   // signed URL ให้ bridge ตรวจสอบภาพได้ทันที (อายุ 10 นาที)
-  const { data: signed } = await admin.storage.from("camera-events").createSignedUrl(path, 600);
+  const snapshotUrl = await signDriveObjectUrl(admin, "camera-events", path, 600).catch(() => null);
 
   return json({
     ok: true,
     id: row.id,
     created_at: row.created_at,
     snapshot_path: path,
-    snapshot_url: signed?.signedUrl ?? null,
+    snapshot_url: snapshotUrl,
     bytes: bytes.byteLength,
   });
 });

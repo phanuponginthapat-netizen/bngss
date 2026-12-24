@@ -31,11 +31,46 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 
 async function writeJobStatus(admin: any, path: string, payload: Record<string, unknown>) {
   const body = JSON.stringify({ ...payload, updated_at: new Date().toISOString() });
-  const { error } = await admin.storage.from(JOB_BUCKET).upload(path, new Blob([body], { type: "application/json" }), {
+  const bytes = new TextEncoder().encode(body);
+  const { putDriveObject } = await import("../_shared/driveFileStore.ts");
+  await putDriveObject(admin, {
+    bucket: JOB_BUCKET,
+    path,
+    bytes,
     contentType: "application/json",
     upsert: true,
   });
-  if (error) throw new Error(`บันทึกสถานะงานไม่สำเร็จ: ${error.message}`);
+}
+
+async function readDriveJobBlob(admin: any, path: string): Promise<Blob | null> {
+  const { data: reg } = await admin
+    .from("cold_storage_registry")
+    .select("drive_file_id, mime_type")
+    .eq("bucket_name", JOB_BUCKET)
+    .eq("file_path", path)
+    .maybeSingle();
+  if (reg?.drive_file_id) {
+    const { downloadFile } = await import("../_shared/googleDrive.ts");
+    const res = await downloadFile(reg.drive_file_id);
+    if (res.ok) return new Blob([await res.arrayBuffer()], { type: reg.mime_type || "application/octet-stream" });
+  }
+  const { data: blob, error } = await admin.storage.from(JOB_BUCKET).download(path);
+  return error || !blob ? null : blob;
+}
+
+async function removeDriveJobFile(admin: any, path: string): Promise<void> {
+  const { data: reg } = await admin
+    .from("cold_storage_registry")
+    .select("id, drive_file_id")
+    .eq("bucket_name", JOB_BUCKET)
+    .eq("file_path", path)
+    .maybeSingle();
+  if (reg?.drive_file_id) {
+    const { deleteFile } = await import("../_shared/googleDrive.ts");
+    await deleteFile(reg.drive_file_id).catch(() => {});
+    await admin.from("cold_storage_registry").delete().eq("id", reg.id).catch(() => {});
+  }
+  await admin.storage.from(JOB_BUCKET).remove([path]).catch(() => {});
 }
 
 // ตาราง + columns ที่อนุญาต (รวม _lookup fields ที่จะถูก resolve ฝั่ง execute)
@@ -235,8 +270,8 @@ Deno.serve(async (req) => {
 
     if (mode === "poll") {
       if (!job_path || !String(job_path).startsWith(`${user.id}/`)) return jsonResponse({ error: "Invalid job" }, 400);
-      const { data: blob, error } = await admin.storage.from(JOB_BUCKET).download(job_path);
-      if (error || !blob) return jsonResponse({ error: "ยังไม่พบสถานะงาน" }, 404);
+      const blob = await readDriveJobBlob(admin, job_path);
+      if (!blob) return jsonResponse({ error: "ยังไม่พบสถานะงาน" }, 404);
       const status = JSON.parse(await blob.text());
       return jsonResponse(status);
     }
@@ -276,8 +311,8 @@ async function analyzeImport(admin: any, input: any) {
     let resolvedMime = mime_type;
     let resolvedName = file_name;
     if (storage_path && !resolvedBase64) {
-      const { data: blob, error: dlErr } = await admin.storage.from(JOB_BUCKET).download(storage_path);
-      if (dlErr || !blob) throw new Error(`ดาวน์โหลดไฟล์จาก storage ไม่สำเร็จ: ${dlErr?.message || "unknown"}`);
+      const blob = await readDriveJobBlob(admin, storage_path);
+      if (!blob) throw new Error("ดาวน์โหลดไฟล์จาก Drive/storage ไม่สำเร็จ");
       resolvedBase64 = arrayBufferToBase64(await blob.arrayBuffer());
       resolvedMime = resolvedMime || blob.type || "application/pdf";
       resolvedName = resolvedName || storage_path.split("/").pop();
@@ -297,7 +332,7 @@ async function analyzeImport(admin: any, input: any) {
 
     // ลบไฟล์ temp หลังใช้
     if (storage_path) {
-      admin.storage.from(JOB_BUCKET).remove([storage_path]).catch(() => {});
+      removeDriveJobFile(admin, storage_path).catch(() => {});
     }
 
     const aiResult = await aiCall({

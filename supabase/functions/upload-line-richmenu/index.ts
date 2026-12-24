@@ -99,10 +99,16 @@ Deno.serve(async (req) => {
       return json({ error: `อัปโหลดรูปไม่สำเร็จ: ${(await upRes.text()).slice(0, 300)}` }, 400);
     }
 
-    // 3) keep a copy in storage (best effort)
+    // 3) keep a copy in Google Drive (best effort)
     const imagePath = `richmenu/${role}-${Date.now()}.png`;
-    await admin.storage.from("line-richmenu").upload(imagePath, png, { contentType: "image/png", upsert: true })
-      .catch(() => null);
+    const { putDriveObject } = await import("../_shared/driveFileStore.ts");
+    await putDriveObject(admin, {
+      bucket: "line-richmenu",
+      path: imagePath,
+      bytes: new Uint8Array(png),
+      contentType: "image/png",
+      upsert: true,
+    }).catch(() => null);
 
     // 4) remove the previous menu for this role and persist state
     if (cur?.richmenu_id && cur.richmenu_id !== richMenuId) {

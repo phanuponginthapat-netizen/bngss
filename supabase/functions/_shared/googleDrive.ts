@@ -30,8 +30,14 @@ export interface DriveFile {
   mimeType?: string;
 }
 
+const folderCache = new Map<string, string>();
+
 /** Find or create a subfolder named `name` under `parentId` (or root if null). */
 export async function ensureFolder(name: string, parentId: string | null): Promise<string> {
+  const cacheKey = `${parentId ?? "root"}::${name}`;
+  const cached = folderCache.get(cacheKey);
+  if (cached) return cached;
+
   const safeName = name.replace(/'/g, "\\'");
   const parentClause = parentId ? ` and '${parentId}' in parents` : " and 'root' in parents";
   const q = `mimeType='application/vnd.google-apps.folder' and name='${safeName}'${parentClause} and trashed=false`;
@@ -40,7 +46,11 @@ export async function ensureFolder(name: string, parentId: string | null): Promi
   );
   if (!listRes.ok) throw new Error(`Drive list folder failed [${listRes.status}]: ${await listRes.text()}`);
   const listData = await listRes.json();
-  if (listData.files?.[0]?.id) return listData.files[0].id;
+  if (listData.files?.[0]?.id) {
+    const id = listData.files[0].id as string;
+    folderCache.set(cacheKey, id);
+    return id;
+  }
 
   const createRes = await driveFetch(`/drive/v3/files?fields=id&supportsAllDrives=true`, {
     method: "POST",
@@ -53,6 +63,7 @@ export async function ensureFolder(name: string, parentId: string | null): Promi
   });
   if (!createRes.ok) throw new Error(`Drive create folder failed [${createRes.status}]: ${await createRes.text()}`);
   const created = await createRes.json();
+  folderCache.set(cacheKey, created.id);
   return created.id;
 }
 

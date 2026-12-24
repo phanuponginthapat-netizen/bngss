@@ -1,4 +1,4 @@
-project_id = "gwmszzoqqxmejefhayqf"
+project_id = "xgochomleomzyasmtjjm"
 
 # --- Public endpoints (no JWT): webhooks, login flows, public feeds ---
 [functions.line-vault-webhook]
@@ -66,6 +66,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.drive-archive]
+verify_jwt = false
+
+# Drive-first file store — ตรวจสิทธิ์/HMAC/public redirect เองในฟังก์ชัน
+[functions.storage-tier]
 verify_jwt = false
 
 # ตู้สแกนใบหน้า ConnextedScan — ตรวจรหัสเครื่อง (x-device-key) เองในฟังก์ชัน

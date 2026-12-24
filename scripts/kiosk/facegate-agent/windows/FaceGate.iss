@@ -89,7 +89,7 @@ begin
   begin
     if FileExists(ExpandConstant('{app}\facegate.env')) then Exit;
     Key := Trim(KeyPage.Values[0]);
-    Body := 'FACEGATE_SITE_URL={#SiteUrl}' + #13#10 + 'FACEGATE_CLOUD_URL=https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1' + #13#10 + 'FACEGATE_AUTO_UPDATE=1' + #13#10;
+    Body := 'FACEGATE_SITE_URL={#SiteUrl}' + #13#10 + 'FACEGATE_CLOUD_URL=https://xgochomleomzyasmtjjm.supabase.co/functions/v1' + #13#10 + 'FACEGATE_AUTO_UPDATE=1' + #13#10;
     if Key = '' then
       Body := Body + 'FACEGATE_STANDALONE=1' + #13#10
     else

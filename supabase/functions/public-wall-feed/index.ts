@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { signDriveObjectUrl } from "../_shared/driveFileStore.ts";
 
 serve(async req => {
   const headers = { ...getCorsHeaders(req), "Content-Type": "application/json", "Cache-Control": "no-store" };
@@ -15,11 +16,12 @@ serve(async req => {
         let path = value;
         if (/^https?:/i.test(value)) {
           const url = new URL(value);
-          if (url.origin !== new URL(Deno.env.get("SUPABASE_URL") ?? "").origin) return value;
           const match = url.pathname.match(/^\/storage\/v1\/object\/(?:sign|public|authenticated)\/wall-media\/(.+)$/);
           if (!match) return value;
           path = decodeURIComponent(match[1]);
         }
+        const driveUrl = await signDriveObjectUrl(sb, "wall-media", path, 3600).catch(() => null);
+        if (driveUrl) return driveUrl;
         const { data: signed, error } = await sb.storage.from("wall-media").createSignedUrl(path, 3600);
         if (error || !signed?.signedUrl) throw new Error("Media unavailable");
         return signed.signedUrl;
