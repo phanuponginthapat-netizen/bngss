@@ -4,6 +4,7 @@
 // Usage: import { notifyGradeRemediationAnnounced } from "@/lib/notificationTriggers"
 
 import { supabase } from "@/integrations/supabase/client";
+import { todayBangkok } from "@/lib/dateBE";
 
 export type TriggerChannel = "in_app" | "push" | "line" | "gchat" | "gchat_dm";
 export type TriggerSeverity = "info" | "success" | "warning" | "critical";
@@ -147,12 +148,6 @@ export async function notifyGradeRemediationAnnounced(opts: {
     dedup_key: `grade-remediation-announce-${opts.term}-${opts.subjectCode}-${opts.studentIds.slice(0, 3).join(",")}`,
     fields: { วิชา: opts.subjectCode, เทอม: opts.term, เกรด: opts.originalGrade },
   });
-  // explicit direct invoke per task requirement (ensures string match for audit)
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "grade_remediation", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // Batch variant for announce dialog (multiple remediations at once)
@@ -219,11 +214,6 @@ export async function notifyGradeRemediationFix(opts: {
     dedup_key: `grade-remediation-fix-${opts.remediationId}`,
     fields: { วิชา: opts.subjectCode, เทอม: opts.term, สถานะ: opts.status, เกรดใหม่: opts.newGrade || "-" },
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "grade_remediation_fix", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 export async function notifyGradeRemediationRetakeScheduled(opts: {
@@ -249,11 +239,6 @@ export async function notifyGradeRemediationRetakeScheduled(opts: {
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `grade-remediation-retake-${opts.remediationId}-${opts.retakeDate}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "grade_remediation_retake", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // ---------------------------------------------------------------------------
@@ -293,11 +278,6 @@ export async function notifyAttendanceDailyDigest(opts: {
     dedup_key: `attendance-digest-${opts.date}`,
     fields: { วันที่: opts.date, มา: String(opts.present), ขาด: String(opts.absent), สาย: String(opts.late), ลา: String(opts.leave) },
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "attendance_daily_digest", user_ids, channels: ["in_app", "push", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 export async function notifyAttendanceAbsent(opts: {
@@ -321,11 +301,6 @@ export async function notifyAttendanceAbsent(opts: {
     channels: ["in_app", "push", "line"] as TriggerChannel[],
     dedup_key: `att-${opts.status}-${opts.date}-${opts.studentId}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "attendance_absent", user_ids, channels: ["in_app", "push", "line"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // ---------------------------------------------------------------------------
@@ -355,11 +330,6 @@ export async function notifyLeaveApproved(opts: {
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `leave-approved-${opts.leaveId}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "staff_leave_approved", user_ids: [opts.applicantUserId], channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 export async function notifyLeaveRejected(opts: {
@@ -388,11 +358,6 @@ export async function notifyLeaveRejected(opts: {
     dedup_key: `leave-rejected-${opts.leaveId}`,
     fields: { เหตุผล: opts.reason || "-" },
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "staff_leave_rejected", user_ids: [opts.applicantUserId], channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // Convenience wrapper used by pages
@@ -438,11 +403,6 @@ export async function notifyHomeworkAssigned(opts: {
         channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
         dedup_key: `homework-${opts.assignmentId}`,
       });
-      try {
-        await supabase.functions.invoke("notify-fanout", {
-          body: { title, body, type: "homework", user_ids: ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-        });
-      } catch {}
       return;
     } catch (e) {
       console.warn("[notifyHomeworkAssigned] fallback failed", e);
@@ -463,11 +423,6 @@ export async function notifyHomeworkAssigned(opts: {
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `homework-${opts.assignmentId}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "homework", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // ---------------------------------------------------------------------------
@@ -512,11 +467,6 @@ export async function notifyExamScheduled(opts: {
     dedup_key: `exam-${opts.examId ?? opts.eventId ?? opts.title}-${opts.examDate}`,
     fields: { วิชา: opts.subjectName || "-", วันที่: opts.examDate, สถานที่: opts.location || "-" },
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "exam_scheduled", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // Also trigger when academic_events of type exam is created
@@ -559,15 +509,10 @@ export async function notifyLibraryOverdue(opts: {
     severity: "warning",
     reference_id: opts.loanId,
     reference_type: "library_loans",
-    url: "/dashboard/admin/library",
+    url: "/dashboard",
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `library-overdue-${opts.loanId}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "library_overdue", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 export async function notifyLibraryOverdueBatch(loans: Array<{ student_id: string; book_title: string; due_at: string; id: string }>): Promise<void> {
@@ -599,15 +544,10 @@ export async function notifyBusBoarding(opts: {
     severity: "info",
     reference_id: opts.attendanceId,
     reference_type: "bus_attendance",
-    url: "/dashboard/admin/bus",
+    url: "/dashboard",
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `bus-${opts.attendanceId}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "bus_boarding", user_ids, channels: ["in_app", "push", "line"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // 9) Kiosk offline — แจ้งจากฝั่งเซิร์ฟเวอร์ (kiosk-offline-alert) เท่านั้น กันแจ้งซ้ำ
@@ -632,16 +572,11 @@ export async function notifyHealthCheckFail(opts: {
     type: "health_check",
     severity: "critical",
     reference_type: "system",
-    url: "/dashboard/admin",
+    url: "/dashboard/admin/system-health",
     channels: ["in_app", "push", "gchat"] as TriggerChannel[],
     gchat_categories: ["all"],
-    dedup_key: `health-fail-${opts.failureCount}-${new Date().toISOString().slice(0, 10)}`,
+    dedup_key: `health-fail-${opts.failureCount}-${todayBangkok()}`,
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: "health_check", user_ids, channels: ["in_app", "push", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // ---------------------------------------------------------------------------
@@ -669,16 +604,11 @@ export async function notifyGradeLockAnnounced(opts: {
     severity: "info",
     reference_id: opts.fileId,
     reference_type: opts.fileType === "pp5" ? "pp5_files" : "pp6_files",
-    url: "/profile?tab=grades",
+    url: "/dashboard/student/grades",
     channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[],
     dedup_key: `grade-lock-${opts.fileType}-${opts.fileId}-${opts.term}`,
     fields: { เทอม: opts.term, ห้อง: opts.classroomName || "-", วิชา: opts.subjectLabel || "-" },
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title, body, type: opts.fileType === "pp5" ? "grade_lock_pp5" : "grade_lock_pp6", user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // Alias for task spec naming
@@ -711,11 +641,6 @@ export async function notifyStudentEventGeneric(opts: {
     url: opts.url ?? null,
     channels: (opts.channels as TriggerChannel[]) ?? (["in_app", "push", "line", "gchat"] as TriggerChannel[]),
   });
-  try {
-    await supabase.functions.invoke("notify-fanout", {
-      body: { title: opts.title, body: opts.body, type: opts.type, user_ids, channels: ["in_app", "push", "line", "gchat"] as TriggerChannel[] },
-    });
-  } catch {}
 }
 
 // ---------------------------------------------------------------------------

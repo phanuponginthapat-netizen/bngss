@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/useUserRole";
+import { useAcademicYear } from "@/hooks/useAcademicYear";
 import { canChangeOwnPortrait } from '@/lib/profilePortraitPolicy';
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -35,7 +36,7 @@ import MyPostsTab from "@/components/profile/MyPostsTab";
 import MyMembershipsCard from "@/components/profile/MyMembershipsCard";
 import PortfolioPage from "@/pages/PortfolioPage";
 import { BEDatePicker } from "@/components/ui/be-date-picker";
-import { formatDateBE } from "@/lib/dateBE";
+import { BE_OFFSET, formatDateBE } from "@/lib/dateBE";
 import { saveErrorMessage } from "@/lib/saveError";
 
 interface Profile {
@@ -86,6 +87,8 @@ const POSITIONS = [
 
 const ProfilePage = () => {
   const { role, userId } = useUserRole();
+  const { currentAcademicYear, currentSemester, isReady: calendarReady, error: calendarError } = useAcademicYear();
+  const activeYearCE = currentAcademicYear > 2400 ? currentAcademicYear - BE_OFFSET : currentAcademicYear;
   const canChangePortrait = canChangeOwnPortrait(role);
   const { t, lang } = useLanguage();
   const queryClient = useQueryClient();
@@ -140,11 +143,12 @@ const ProfilePage = () => {
     queryFn: async () => {
       // Trust FK only — name-string fallback collides on common names and shows the wrong record.
       // The auto_link_personnel_on_profile trigger backfills user_id when profile is set up.
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("personnel")
         .select("*")
         .eq("user_id", userId!)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
@@ -160,24 +164,28 @@ const ProfilePage = () => {
     queryKey: ["profile_teacher_assignments", linkedPersonnel?.id],
     enabled: role === "teacher" && !!linkedPersonnel?.id,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("teacher_assignments")
         .select("*, subjects(name_th, code), classrooms(name, grade_level)")
         .eq("personnel_id", linkedPersonnel!.id);
+      if (error) throw error;
       return data || [];
     },
   });
 
-  const { data: teacherSchedules } = useQuery({
-    queryKey: ["profile_teacher_schedules", linkedPersonnel?.id],
-    enabled: role === "teacher" && !!linkedPersonnel?.id,
+  const { data: teacherSchedules, error: teacherSchedulesError, refetch: refetchTeacherSchedules } = useQuery({
+    queryKey: ["profile_teacher_schedules", linkedPersonnel?.id, activeYearCE, currentSemester],
+    enabled: role === "teacher" && !!linkedPersonnel?.id && calendarReady,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("schedules")
         .select("*, subjects(name_th), classrooms(name)")
         .eq("teacher_id", linkedPersonnel!.id)
+        .eq("academic_year", activeYearCE)
+        .eq("semester", currentSemester)
         .order("day_of_week")
         .order("period");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -187,10 +195,11 @@ const ProfilePage = () => {
     enabled: role === "teacher" && !!linkedPersonnel?.id,
     queryFn: async () => {
       const pid = linkedPersonnel!.id;
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("classrooms")
         .select("*")
         .or(`homeroom_teacher_id.eq.${pid},homeroom_teacher_2_id.eq.${pid}`);
+      if (error) throw error;
       return data || [];
     },
   });
@@ -202,50 +211,56 @@ const ProfilePage = () => {
     queryFn: async () => {
       const cols = "*, classrooms!students_classroom_id_fkey(name, grade_level, homeroom_teacher, homeroom_teacher_2, homeroom_teacher_id, homeroom_teacher_2_id)";
       // Primary: match by auth_user_id
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("students")
         .select(cols)
         .eq("auth_user_id", userId!)
         .maybeSingle();
+      if (error) throw error;
       if (data) return data;
       // Fallback: match by student_code from profile
       if (profile?.student_code) {
-        const { data: fallback } = await supabase
+        const { data: fallback, error: fbErr } = await supabase
           .from("students")
           .select(cols)
           .eq("student_code", profile.student_code)
           .maybeSingle();
+        if (fbErr) throw fbErr;
         return fallback;
       }
       return null;
     },
   });
 
-  const { data: studentScores } = useQuery({
+  const { data: studentScores, error: studentScoresError, refetch: refetchStudentScores } = useQuery({
     queryKey: ["profile_student_scores", studentRecord?.id],
     enabled: role === "student" && !!studentRecord?.id && !!studentRecord?.student_code,
     queryFn: async () => {
       const code = studentRecord!.student_code;
       if (!code) return [];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("student_scores")
         .select("*, subjects(name_th, code)")
         .eq("student_code", code)
         .order("academic_year", { ascending: false });
+      if (error) throw error;
       return data || [];
     },
   });
 
-  const { data: studentSchedules } = useQuery({
-    queryKey: ["profile_student_schedules", studentRecord?.classroom_id],
-    enabled: role === "student" && !!studentRecord?.classroom_id,
+  const { data: studentSchedules, error: studentSchedulesError, refetch: refetchStudentSchedules } = useQuery({
+    queryKey: ["profile_student_schedules", studentRecord?.classroom_id, activeYearCE, currentSemester],
+    enabled: role === "student" && !!studentRecord?.classroom_id && calendarReady,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("schedules")
         .select("*, subjects(name_th), classrooms(name)")
         .eq("classroom_id", studentRecord!.classroom_id!)
+        .eq("academic_year", activeYearCE)
+        .eq("semester", currentSemester)
         .order("day_of_week")
         .order("period");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -923,7 +938,15 @@ const ProfilePage = () => {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {teacherSchedules && teacherSchedules.length > 0 ? (
+                  {calendarError || teacherSchedulesError ? (
+                    <div role="alert" className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-destructive">
+                      <AlertTriangle className="w-5 h-5" />
+                      <p>โหลดตารางสอนไม่สำเร็จ: {((calendarError || teacherSchedulesError) as Error)?.message || "เกิดข้อผิดพลาด"}</p>
+                      <Button variant="outline" size="sm" onClick={() => void refetchTeacherSchedules()}>
+                        ลองใหม่
+                      </Button>
+                    </div>
+                  ) : teacherSchedules && teacherSchedules.length > 0 ? (
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -994,7 +1017,15 @@ const ProfilePage = () => {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {studentSchedules && studentSchedules.length > 0 ? (
+                  {calendarError || studentSchedulesError ? (
+                    <div role="alert" className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-destructive">
+                      <AlertTriangle className="w-5 h-5" />
+                      <p>โหลดตารางเรียนไม่สำเร็จ: {((calendarError || studentSchedulesError) as Error)?.message || "เกิดข้อผิดพลาด"}</p>
+                      <Button variant="outline" size="sm" onClick={() => void refetchStudentSchedules()}>
+                        ลองใหม่
+                      </Button>
+                    </div>
+                  ) : studentSchedules && studentSchedules.length > 0 ? (
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -1029,7 +1060,15 @@ const ProfilePage = () => {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {studentScores && studentScores.length > 0 ? (
+                  {studentScoresError ? (
+                    <div role="alert" className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-destructive">
+                      <AlertTriangle className="w-5 h-5" />
+                      <p>โหลดผลการเรียนไม่สำเร็จ: {(studentScoresError as Error)?.message || "เกิดข้อผิดพลาด"}</p>
+                      <Button variant="outline" size="sm" onClick={() => void refetchStudentScores()}>
+                        ลองใหม่
+                      </Button>
+                    </div>
+                  ) : studentScores && studentScores.length > 0 ? (
                     <Table>
                       <TableHeader>
                         <TableRow>

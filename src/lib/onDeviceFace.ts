@@ -24,7 +24,8 @@ export interface OnDeviceFace {
 
 let det: ort.InferenceSession | null = null;
 let loading: Promise<boolean> | null = null;
-let failed = false;
+let failedAt = 0;
+const RETRY_COOLDOWN_MS = 30_000;
 
 function isNativeApp(): boolean {
   const cap = (globalThis as any).Capacitor;
@@ -46,34 +47,37 @@ export function setOnDeviceFace(enabled: boolean) {
 }
 
 async function cachedBuffer(url: string): Promise<ArrayBuffer> {
+  let cache: Cache | null = null;
   try {
-    const cache = await caches.open(CACHE);
-    const hit = await cache.match(url);
-    if (hit) return await hit.arrayBuffer();
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`model ${res.status}`);
+    if (typeof caches !== "undefined") {
+      cache = await caches.open(CACHE);
+      const hit = await cache.match(url);
+      if (hit) return await hit.arrayBuffer();
+    }
+  } catch { /* private mode / cache unavailable */ }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`model ${res.status}`);
+  if (cache) {
     try { await cache.put(url, res.clone()); } catch { /* quota */ }
-    return await res.arrayBuffer();
-  } catch (e) {
-    const res = await fetch(url);
-    if (!res.ok) throw e;
-    return await res.arrayBuffer();
   }
+  return await res.arrayBuffer();
 }
 
 export async function loadOnDeviceFace(): Promise<boolean> {
   if (det) return true;
-  if (failed) return false;
+  if (failedAt && Date.now() - failedAt < RETRY_COOLDOWN_MS) return false;
   if (!loading) {
     loading = (async () => {
       try {
         const buf = await cachedBuffer(DET_MODEL_URL);
         det = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
         await loadArcFace();
+        failedAt = 0;
         return true;
       } catch (e) {
         console.warn("[on-device face] load failed", e);
-        failed = true;
+        det = null;
+        failedAt = Date.now();
         return false;
       } finally {
         loading = null;

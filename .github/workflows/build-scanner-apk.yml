@@ -96,7 +96,6 @@ jobs:
           if-no-files-found: error
 
       - name: Publish scanner APK to storage
-        continue-on-error: true
         env:
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
           SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}

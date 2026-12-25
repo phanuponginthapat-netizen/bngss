@@ -42,23 +42,43 @@ Deno.serve(async (req) => {
     }
 
     // ── เวอร์ชันข้อมูล: จำนวนแถว + เวลาล่าสุด ให้ตู้เทียบว่าข้อมูลเปลี่ยนหรือยัง ──
+    const isMissingTable = (err: any) => err?.code === "42P01" || err?.code === "PGRST205" || /does not exist|schema cache/i.test(String(err?.message || ""));
     const buildVersion = async () => {
-      const { count: sCount } = await admin
+      const { count: sCount, error: sErr } = await admin
         .from("student_face_descriptors").select("id", { count: "exact", head: true });
+      if (sErr) throw sErr;
       let pCount = 0;
-      try {
-        const { count } = await (admin as any)
-          .from("personnel_face_descriptors").select("id", { count: "exact", head: true });
+      const { count, error: pErr } = await (admin as any)
+        .from("personnel_face_descriptors").select("id", { count: "exact", head: true });
+      if (pErr) {
+        if (!isMissingTable(pErr)) throw pErr;
+      } else {
         pCount = count ?? 0;
-      } catch { /* ไม่มีตารางก็ข้าม */ }
-      let latest = "";
-      try {
-        const { data } = await admin
-          .from("student_face_descriptors").select("created_at")
-          .order("created_at", { ascending: false }).limit(1);
-        latest = (data as any[])?.[0]?.created_at ?? "";
-      } catch { /* ignore */ }
+      }
+      const { data: latestRows, error: lErr } = await admin
+        .from("student_face_descriptors").select("created_at")
+        .order("created_at", { ascending: false }).limit(1);
+      if (lErr) throw lErr;
+      const latest = (latestRows as any[])?.[0]?.created_at ?? "";
       return { students: sCount ?? 0, staff: pCount, latest, version: `${sCount ?? 0}-${pCount}-${latest}` };
+    };
+
+    const readAllPaged = async (table: string, cols: string, optional = false): Promise<any[]> => {
+      const out: any[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data: chunk, error } = await (admin as any)
+          .from(table)
+          .select(cols)
+          .order("id", { ascending: true })
+          .range(offset, offset + 999);
+        if (error) {
+          if (optional && isMissingTable(error)) return [];
+          throw error;
+        }
+        const rows = (chunk as any[]) || [];
+        out.push(...rows);
+        if (rows.length < 1000) return out;
+      }
     };
 
     if (metaOnly) {
@@ -69,18 +89,14 @@ Deno.serve(async (req) => {
     }
 
     const studentCols =
-      "student_id, descriptor, quality_score" +
+      "id, student_id, descriptor, quality_score" +
       (withImages ? ", face_image" : "") +
       ", students!inner(id, student_code, prefix, first_name, last_name, classrooms!students_classroom_id_fkey(name,grade_level))";
 
-    const { data, error } = await admin
-      .from("student_face_descriptors")
-      .select(studentCols)
-      .limit(20000);
-    if (error) throw error;
+    const data = await readAllPaged("student_face_descriptors", studentCols);
 
     const map = new Map<string, any>();
-    for (const row of (data as any[]) || []) {
+    for (const row of data) {
       const sid = row.student_id;
       const s = row.students;
       const name = `${s.prefix || ""}${s.first_name || ""} ${s.last_name || ""}`.trim();
@@ -102,35 +118,29 @@ Deno.serve(async (req) => {
 
     // ── บุคลากร ──
     if (withStaff) {
-      try {
-        const staffCols =
-          "personnel_id, descriptor" + (withImages ? ", face_image" : "") +
-          ", personnel!inner(id, prefix, first_name, last_name, employee_code, position)";
-        const { data: pData, error: pErr } = await (admin as any)
-          .from("personnel_face_descriptors").select(staffCols).limit(20000);
-        if (pErr) throw pErr;
-        for (const row of (pData as any[]) || []) {
-          const pid = row.personnel_id;
-          const p = row.personnel;
-          const key = `staff:${pid}`;
-          const existing = map.get(key);
-          if (existing) {
-            existing.descriptors.push(row.descriptor as number[]);
-            if (withImages && row.face_image && existing.images.length < MAX_IMAGES_PER_PERSON) existing.images.push(row.face_image);
-          } else {
-            map.set(key, {
-              studentId: pid,
-              studentCode: p.employee_code || "",
-              name: `${p.prefix || ""}${p.first_name || ""} ${p.last_name || ""}`.trim(),
-              classroom: p.position || "บุคลากร",
-              descriptors: [row.descriptor as number[]],
-              images: withImages && row.face_image ? [row.face_image] : [],
-              isStaff: true,
-            });
-          }
+      const staffCols =
+        "id, personnel_id, descriptor" + (withImages ? ", face_image" : "") +
+        ", personnel!inner(id, prefix, first_name, last_name, employee_code, position)";
+      const pData = await readAllPaged("personnel_face_descriptors", staffCols, true);
+      for (const row of pData) {
+        const pid = row.personnel_id;
+        const p = row.personnel;
+        const key = `staff:${pid}`;
+        const existing = map.get(key);
+        if (existing) {
+          existing.descriptors.push(row.descriptor as number[]);
+          if (withImages && row.face_image && existing.images.length < MAX_IMAGES_PER_PERSON) existing.images.push(row.face_image);
+        } else {
+          map.set(key, {
+            studentId: pid,
+            studentCode: p.employee_code || "",
+            name: `${p.prefix || ""}${p.first_name || ""} ${p.last_name || ""}`.trim(),
+            classroom: p.position || "บุคลากร",
+            descriptors: [row.descriptor as number[]],
+            images: withImages && row.face_image ? [row.face_image] : [],
+            isStaff: true,
+          });
         }
-      } catch (e) {
-        console.warn("staff descriptors skipped:", (e as any)?.message);
       }
     }
 

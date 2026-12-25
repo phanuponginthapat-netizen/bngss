@@ -7,8 +7,8 @@ import { rateLimit } from "../_shared/rateLimit.ts";
 
 // คอลัมน์ที่อนุญาตเขียนจริงในแต่ละตาราง
 const ALLOWED_COLUMNS: Record<string, string[]> = {
-  news: ["title", "content", "category", "published_at"],
-  school_events: ["title", "description", "event_date", "location"],
+  news_posts: ["title", "content", "category", "published_at"],
+  academic_events: ["title", "description", "event_date", "end_date", "location", "event_type"],
   classrooms: ["name", "grade_level", "capacity", "homeroom_teacher", "academic_year"],
   subjects: ["code", "name_th", "name_en", "grade_level", "credits", "subject_type", "semester", "academic_year", "hours_per_week"],
   students: ["student_code", "prefix", "first_name", "last_name", "date_of_birth", "gender", "classroom_id"],
@@ -18,10 +18,17 @@ const ALLOWED_COLUMNS: Record<string, string[]> = {
   attendance: ["student_id", "attendance_date", "status", "academic_year", "semester", "notes"],
   behavior_records: ["student_id", "behavior_type", "description", "points", "record_date"],
   homeroom_records: ["student_id", "record_date", "content", "academic_year"],
-  student_leave: ["student_id", "leave_type", "start_date", "end_date", "reason", "status"],
-  staff_leave: ["personnel_id", "leave_type", "start_date", "end_date", "reason", "status"],
+  student_leaves: ["student_id", "leave_type", "start_date", "end_date", "reason", "status"],
+  staff_leaves: ["personnel_id", "leave_type", "start_date", "end_date", "reason", "status"],
   documents: ["title", "doc_number", "doc_type", "doc_date", "from_department", "content"],
   vaccine_records: ["student_code", "vaccine_name", "vaccinated_at", "dose", "notes"],
+};
+
+const TABLE_NAME_FIX: Record<string, string> = {
+  news: "news_posts",
+  school_events: "academic_events",
+  student_leave: "student_leaves",
+  staff_leave: "staff_leaves",
 };
 
 // strip "ครู" prefix and whitespace
@@ -497,8 +504,10 @@ Deno.serve(async (req) => {
     if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const admin = createClient(supabaseUrl, serviceKey);
-    const { data: roleRow } = await admin.from("user_roles").select("role").eq("user_id", user.id).in("role", ["admin"]).limit(1).maybeSingle();
-    if (!roleRow) {
+    const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", user.id);
+    if (roleErr) return new Response(JSON.stringify({ error: "role_lookup_failed" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const roleList = (roleRows ?? []).map((r: any) => String(r.role));
+    if (roleList.includes("observer") || !roleList.includes("admin")) {
       return new Response(JSON.stringify({ error: "Forbidden — admin only" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
@@ -507,7 +516,9 @@ Deno.serve(async (req) => {
     if (Array.isArray(body.plans)) plans = body.plans;
     else if (body.table && Array.isArray(body.rows)) plans = [{ table: body.table, rows: body.rows }];
 
-    plans = plans.filter((p) => p.table && ALLOWED_COLUMNS[p.table] && Array.isArray(p.rows) && p.rows.length > 0);
+    plans = plans
+      .map((p) => ({ ...p, table: TABLE_NAME_FIX[p.table] ?? p.table }))
+      .filter((p) => p.table && ALLOWED_COLUMNS[p.table] && Array.isArray(p.rows) && p.rows.length > 0);
     if (plans.length === 0) {
       return new Response(JSON.stringify({ error: "ไม่มี plan ให้นำเข้า" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
@@ -517,7 +528,7 @@ Deno.serve(async (req) => {
     }
 
     // เรียง dependency: ตาราง master ก่อน
-    const ORDER = ["classrooms", "subjects", "personnel", "students", "schedules", "enrollments", "attendance", "behavior_records", "homeroom_records", "student_leave", "staff_leave", "documents", "vaccine_records", "news", "school_events"];
+    const ORDER = ["classrooms", "subjects", "personnel", "students", "schedules", "enrollments", "attendance", "behavior_records", "homeroom_records", "student_leaves", "staff_leaves", "documents", "vaccine_records", "news_posts", "academic_events"];
     plans.sort((a, b) => ORDER.indexOf(a.table) - ORDER.indexOf(b.table));
 
     const results: any[] = [];
@@ -526,14 +537,15 @@ Deno.serve(async (req) => {
       results.push({ table: p.table, ...r });
     }
 
-    try {
-      await admin.from("audit_logs").insert({
-        user_id: user.id, action: "ai_import",
-        details: { results, total_rows: total },
-      } as any);
-    } catch (_) {}
+    const hasError = results.some((r) => Boolean(r.error));
+    const { error: auditErr } = await admin.from("audit_logs").insert({
+      user_id: user.id, action: "ai_import",
+      details: { results, total_rows: total },
+    } as any);
+    if (auditErr) console.error("ai-import-execute audit_logs insert failed:", auditErr.message);
 
-    return new Response(JSON.stringify({ success: true, results }), {
+    return new Response(JSON.stringify({ success: !hasError, results, ...(auditErr ? { audit_warning: auditErr.message } : {}) }), {
+      status: hasError ? 500 : 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e: any) {

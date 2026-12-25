@@ -4,6 +4,7 @@ export function isSchoolTool(value: unknown): value is SchoolTool {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(toolNames, value);
 }
 export function canUseSchoolTool(tool: SchoolTool, roles: string[]) {
+  if (roles.includes("observer")) return false;
   if (tool === "grades" || tool === "analyze") return true;
   if (roles.some(role => ["admin", "director", "teacher"].includes(role))) return true;
   return tool === "quiz" && roles.includes("student");

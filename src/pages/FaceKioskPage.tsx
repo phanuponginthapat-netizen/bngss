@@ -8,7 +8,7 @@ import { openCamera, stopStream } from "@/lib/cameraStream";
 
 import { attachNetworkCamera, validateStreamUrl, describeStreamKind, classifyStreamUrl, testStreamUrl, type NetworkCameraHandle } from "@/lib/networkCamera";
 import { supabase } from "@/integrations/supabase/client";
-import { enqueue as enqueueOfflineWrite, installOfflineSync, uninstallOfflineSync } from "@/lib/offlineQueue";
+import { enqueue as enqueueOfflineWrite, remove as removeOfflineWrite, installOfflineSync, uninstallOfflineSync } from "@/lib/offlineQueue";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   loadFaceModels, getAllDescriptors, matchDescriptor, drawFaceFrame,
@@ -950,8 +950,9 @@ const FaceKioskPage = () => {
       ...(quality?.engine ? { match_engine: quality.engine } : {}),
       ...(scanTemp != null ? { temperature_c: scanTemp } : {}),
     } as any;
+    let queuedId: string | null = null;
     try {
-      await enqueueOfflineScan({ ...attendancePayload, captured_face_url: null, __face_data: capturedFace || null });
+      queuedId = await enqueueOfflineScan({ ...attendancePayload, captured_face_url: null, __face_data: capturedFace || null });
     } catch {
       cooldownRef.current.delete(cdKey); cooldownRef.current.delete(studentId);
       showNotice("error", "เก็บผลสแกนไม่สำเร็จ", "กรุณาสแกนใหม่ ไม่ได้ยืนยันบันทึก", 4000); return;
@@ -984,6 +985,7 @@ const FaceKioskPage = () => {
     }
     if (error) {
       if (error.code === "23505") {
+        if (queuedId) await removeOfflineWrite(queuedId).catch(() => {});
         seenSet.add(studentId);
         playDuplicateSound();
         showNotice("info", "สแกนซ้ำ", `${name} ถูกบันทึก${modeLabel}โรงเรียนวันนี้แล้ว`, 2500);
@@ -998,6 +1000,7 @@ const FaceKioskPage = () => {
         showNotice("info", "สแกนซ้ำ", `${name} ถูกบันทึก${modeLabel}โรงเรียนวันนี้แล้ว`, 2500);
       return;
     }
+    if (queuedId) await removeOfflineWrite(queuedId).catch(() => {});
     markScanned(studentId, mode, method, capturedAt.toISOString());
     seenSet.add(studentId);
     setTodayCounts({entry: seenTodayRef.current.entry.size, exit: seenTodayRef.current.exit.size});
@@ -1790,11 +1793,20 @@ const FaceKioskPage = () => {
       if (!student) {
         const resolved = await resolveScannedStudent(raw);
         if (resolved) {
-          const { data } = await supabase
+          const { data, error: studentErr } = await supabase
             .from("students")
             .select("id, prefix, first_name, last_name, student_code, photo_url, classrooms!students_classroom_id_fkey(grade_level, name)")
             .eq("id", resolved.id)
             .maybeSingle();
+          if (studentErr) {
+            qrCooldownRef.current.delete(extracted);
+            if (tNow - unknownBeepRef.current > 4000) {
+              unknownBeepRef.current = tNow;
+              playUnknownSound();
+              showNotice("error", "ตรวจสอบข้อมูลนักเรียนไม่สำเร็จ", saveErrorMessage(studentErr), 3500);
+            }
+            return;
+          }
           if (data) {
             const cls = (data as any).classrooms ? `${(data as any).classrooms.grade_level || ""}/${(data as any).classrooms.name || ""}` : "-";
             student = {

@@ -169,6 +169,6 @@ export async function getAppBaseUrl(sb: any): Promise<string> {
     const { data } = await sb.rpc("app_base_url");
     if (typeof data === "string" && /^https?:\/\//.test(data)) return data.replace(/\/+$/, "");
   } catch { /* ignore */ }
-  const env = Deno.env.get("APP_BASE_URL");
-  return (env || "https://bngss.lovable.app").replace(/\/+$/, "");
+  const env = Deno.env.get("PUBLIC_ORIGIN") || Deno.env.get("APP_URL") || Deno.env.get("APP_BASE_URL");
+  return (env || "https://bngss.online").replace(/\/+$/, "");
 }

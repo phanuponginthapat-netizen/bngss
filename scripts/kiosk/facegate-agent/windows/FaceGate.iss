@@ -41,7 +41,7 @@ Name: "{commonstartup}\BNG FaceGate"; Filename: "{app}\FaceGate.exe"; WorkingDir
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\optimize-kiosk.ps1"""; StatusMsg: "กำลังปรับ Windows ให้เหมาะกับเครื่องสแกน (พลังงาน/ความเร็ว)..."; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""BNG FaceGate"" dir=in action=allow program=""{app}\FaceGate.exe"" enable=yes"; Flags: runhidden
 Filename: "{app}\FaceGate.exe"; Description: "เปิดโปรแกรมสแกนหน้าตอนนี้"; Flags: nowait postinstall
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File """"{app}\update-facegate.ps1""""'; $t=New-ScheduledTaskTrigger -Daily -At 10am; $p=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest; Register-ScheduledTask -TaskName 'BNG FaceGate Update' -Action $a -Trigger $t -Principal $p -Force"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$q=[char]34; $a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -File '+$q+'{app}\update-facegate.ps1'+$q); $t=New-ScheduledTaskTrigger -Daily -At 10am; $s=New-ScheduledTaskSettingsSet -StartWhenAvailable; $p=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest; Register-ScheduledTask -TaskName 'BNG FaceGate Update' -Action $a -Trigger $t -Settings $s -Principal $p -Force"""; Flags: runhidden waituntilterminated
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM FaceGate.exe"; Flags: runhidden; RunOnceId: "KillFaceGate"
@@ -81,30 +81,65 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Key, Body: String;
-  Existing: AnsiString;
-  EnvPath, Updated: String;
-  RC: Integer;
+  Lines, OutLines: TArrayOfString;
+  EnvPath, Line: String;
+  I, OutLen, RC: Integer;
+  Changed, FoundKey: Boolean;
 begin
   if CurStep = ssInstall then
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM FaceGate.exe', '', SW_HIDE, ewWaitUntilTerminated, RC);
   if CurStep = ssPostInstall then
   begin
     EnvPath := ExpandConstant('{app}\facegate.env');
+    Key := Trim(KeyPage.Values[0]);
     if FileExists(EnvPath) then
     begin
-      if LoadStringFromFile(EnvPath, Existing) then
+      if LoadStringsFromFile(EnvPath, Lines) then
       begin
-        Updated := String(Existing);
-        if (Pos('dlkyxvhnnffblerwedjz', Updated) > 0) or (Pos('gwmszzoqqxmejefhayqf', Updated) > 0) then
+        Changed := False;
+        FoundKey := False;
+        OutLen := 0;
+        SetArrayLength(OutLines, GetArrayLength(Lines) + 1);
+        for I := 0 to GetArrayLength(Lines) - 1 do
         begin
-          StringChangeEx(Updated, 'dlkyxvhnnffblerwedjz', 'xgochomleomzyasmtjjm', True);
-          StringChangeEx(Updated, 'gwmszzoqqxmejefhayqf', 'xgochomleomzyasmtjjm', True);
-          SaveStringToFile(EnvPath, Updated, False);
+          Line := Lines[I];
+          if (Pos('dlkyxvhnnffblerwedjz', Line) > 0) or (Pos('gwmszzoqqxmejefhayqf', Line) > 0) then
+          begin
+            StringChangeEx(Line, 'dlkyxvhnnffblerwedjz', 'xgochomleomzyasmtjjm', True);
+            StringChangeEx(Line, 'gwmszzoqqxmejefhayqf', 'xgochomleomzyasmtjjm', True);
+            Changed := True;
+          end;
+          if (Key <> '') and (Pos('FACEGATE_STANDALONE=', Trim(Line)) = 1) then
+          begin
+            Changed := True;
+            Continue;
+          end;
+          if Pos('FACEGATE_DEVICE_KEY=', Trim(Line)) = 1 then
+          begin
+            FoundKey := True;
+            if (Key <> '') and (Trim(Copy(Trim(Line), 21, Length(Line))) <> Key) then
+            begin
+              Line := 'FACEGATE_DEVICE_KEY=' + Key;
+              Changed := True;
+            end;
+          end;
+          OutLines[OutLen] := Line;
+          OutLen := OutLen + 1;
+        end;
+        if (Key <> '') and (not FoundKey) then
+        begin
+          OutLines[OutLen] := 'FACEGATE_DEVICE_KEY=' + Key;
+          OutLen := OutLen + 1;
+          Changed := True;
+        end;
+        if Changed then
+        begin
+          SetArrayLength(OutLines, OutLen);
+          SaveStringsToFile(EnvPath, OutLines, False);
         end;
       end;
       Exit;
     end;
-    Key := Trim(KeyPage.Values[0]);
     Body := 'FACEGATE_SITE_URL={#SiteUrl}' + #13#10 + 'FACEGATE_CLOUD_URL=https://xgochomleomzyasmtjjm.supabase.co/functions/v1' + #13#10 + 'FACEGATE_AUTO_UPDATE=1' + #13#10;
     if Key = '' then
       Body := Body + 'FACEGATE_STANDALONE=1' + #13#10

@@ -27,7 +27,7 @@ import {
   UserCheck,
   Heart,
 } from "lucide-react";
-import { todayBangkok } from "@/lib/dateBE";
+import { todayBangkok, addDaysBkkISO } from "@/lib/dateBE";
 import { useAcademicYear } from "@/hooks/useAcademicYear";
 import { calculateGPA } from "@/lib/gradeUtils";
 import { parentAttendanceStatus } from "@/lib/parentAttendance";
@@ -326,7 +326,7 @@ export default function ParentAppPage() {
           .limit(5)
       : Promise.resolve({ data: [], error: null } as unknown as { data: HomeworkRow[] | null });
 
-    const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const since = addDaysBkkISO(-30);
     const homeworkAssignPromise = child.classroom_id
       ? supabase
           .from("homework_assignments")

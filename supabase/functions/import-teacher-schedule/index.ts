@@ -141,8 +141,10 @@ Deno.serve(async (req) => {
     if (!user) return json({ error: "Unauthorized" }, 401);
 
     const admin = createClient(url, service);
-    const { data: roleRow } = await admin.from("user_roles").select("role").eq("user_id", user.id).in("role", ["admin"]).limit(1).maybeSingle();
-    if (!roleRow) return json({ error: "Forbidden — admin only" }, 403);
+    const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", user.id);
+    if (roleErr) return json({ error: "role_lookup_failed" }, 500);
+    const roleList = (roleRows ?? []).map((r: any) => String(r.role));
+    if (roleList.includes("observer") || !roleList.includes("admin")) return json({ error: "Forbidden — admin only" }, 403);
 
     const body = await req.json();
 

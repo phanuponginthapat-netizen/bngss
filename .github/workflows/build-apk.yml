@@ -146,10 +146,20 @@ jobs:
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: warn
 
+      - name: Stage release file
+        if: github.event_name == 'push' || github.event.inputs.release == 'true'
+        run: mkdir -p /tmp/rel && cp android/app/build/outputs/apk/release/app-release.apk /tmp/rel/bngss-app.apk
+
+      - name: Publish to GitHub Release (android)
+        if: github.event_name == 'push' || github.event.inputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
+        run: bash scripts/ci/publish-release.sh android "BNG Smart (Android)" "${APP_VERSION_NAME}-${APP_VERSION_CODE}" /tmp/rel/bngss-app.apk
+
       - name: Publish APK to Supabase Storage
         if: github.event_name == 'push' || github.event.inputs.release == 'true'
-        # ห้ามให้ปัญหาที่เก็บไฟล์ของเว็บทำให้ GitHub Release ไม่ถูกสร้าง
-        continue-on-error: true
         working-directory: android
         env:
           CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
@@ -178,15 +188,3 @@ jobs:
           upload "/tmp/version.json" "application/json" "version.json" || exit 1
           echo "version.json updated -> $VN ($VC) / $FILE"
           python3 ../scripts/ci/prune-apks.py android "$FILE"
-
-      - name: Stage release file
-        if: github.event_name == 'push' || github.event.inputs.release == 'true'
-        run: mkdir -p /tmp/rel && cp android/app/build/outputs/apk/release/app-release.apk /tmp/rel/bngss-app.apk
-
-      - name: Publish to GitHub Release (android)
-        if: github.event_name == 'push' || github.event.inputs.release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CI_UPLOAD_TOKEN: ${{ secrets.CI_UPLOAD_TOKEN }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://xgochomleomzyasmtjjm.supabase.co' }}
-        run: bash scripts/ci/publish-release.sh android "BNG Smart (Android)" "${APP_VERSION_NAME}-${APP_VERSION_CODE}" /tmp/rel/bngss-app.apk

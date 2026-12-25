@@ -7,17 +7,25 @@ import { corsHeaders } from "../_shared/cors.ts";
 
 const ROLES = ["default", "parent", "teacher", "director", "admin"];
 
-function decodeBase64(b64: string): Uint8Array {
+const MAX_BYTES = 1024 * 1024;
+
+function decodeBase64(b64: string): Uint8Array | null {
   const clean = b64.includes(",") ? b64.slice(b64.indexOf(",") + 1) : b64;
+  if (!clean || clean.length > Math.ceil(MAX_BYTES / 3) * 4 + 8) return null;
   const bin = atob(clean);
+  if (bin.length > MAX_BYTES) return null;
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  return sha256HexBytes(new TextEncoder().encode(input));
 }
 
 const lineFetch = (token: string, path: string, init?: RequestInit) =>
@@ -44,7 +52,8 @@ Deno.serve(async (req) => {
     const { data: userData } = await userClient.auth.getUser();
     const uid = userData?.user?.id;
     if (!uid) return json({ error: "unauthorized" }, 401);
-    const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    const { data: roles, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    if (roleErr) return json({ error: "role check failed" }, 503);
     const roleList = (roles || []).map((r: any) => String(r.role));
     if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
       return json({ error: "forbidden" }, 403);
@@ -64,9 +73,10 @@ Deno.serve(async (req) => {
     if (!token) return json({ error: "ยังไม่ได้ตั้งค่า LINE token" }, 400);
 
     const png = decodeBase64(String(body.image_base64));
-    if (png.byteLength > 1024 * 1024) return json({ error: "รูปต้องไม่เกิน 1MB ตามข้อกำหนดของ LINE" }, 413);
+    if (!png) return json({ error: "รูปต้องไม่เกิน 1MB ตามข้อกำหนดของ LINE" }, 413);
 
-    const hash = await sha256Hex(`upload:${role}:${height}:${JSON.stringify(areas)}:${png.byteLength}`);
+    const pngDigest = await sha256HexBytes(png);
+    const hash = await sha256Hex(`upload:${role}:${height}:${JSON.stringify(areas)}:${pngDigest}`);
     const { data: cur } = await admin.from("line_richmenu_state")
       .select("richmenu_id, content_hash, source").eq("role", role).maybeSingle();
     if (cur?.content_hash === hash && cur?.richmenu_id) {
@@ -115,7 +125,7 @@ Deno.serve(async (req) => {
     if (cur?.richmenu_id && cur.richmenu_id !== richMenuId) {
       await lineFetch(token, `/richmenu/${cur.richmenu_id}`, { method: "DELETE" }).catch(() => null);
     }
-    await admin.from("line_richmenu_state").upsert({
+    const { error: stateErr } = await admin.from("line_richmenu_state").upsert({
       role,
       richmenu_id: richMenuId,
       content_hash: hash,
@@ -123,11 +133,13 @@ Deno.serve(async (req) => {
       image_path: imagePath,
       updated_at: new Date().toISOString(),
     }, { onConflict: "role" });
+    if (stateErr) return json({ error: `บันทึกสถานะเมนูไม่สำเร็จ: ${stateErr.message}` }, 500);
 
-    await admin.from("school_settings").upsert(
+    const { error: settingErr } = await admin.from("school_settings").upsert(
       { setting_key: `line_richmenu_${role}`, setting_value: richMenuId },
       { onConflict: "setting_key" },
     );
+    if (settingErr) return json({ error: `บันทึกการตั้งค่าเมนูไม่สำเร็จ: ${settingErr.message}` }, 500);
 
     if (role === "default") {
       await lineFetch(token, `/user/all/richmenu/${richMenuId}`, { method: "POST" }).catch(() => null);

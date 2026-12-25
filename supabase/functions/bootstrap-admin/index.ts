@@ -6,7 +6,7 @@ import { corsHeadersWithBootstrap as corsHeaders } from "../_shared/cors.ts";
 
 import { getAdminEmail } from "../_shared/appConfig.ts";
 import { rateLimit } from "../_shared/rateLimit.ts";
-import { authorizeCaller } from "../_shared/callerAuth.ts";
+import { authorizeCaller, timingSafeEqualStr } from "../_shared/callerAuth.ts";
 
 function genPassword() {
   const buf = new Uint8Array(18);
@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
     if (adminCount === 1 && body?.reset === true) {
       const bootstrapSecret = Deno.env.get("BOOTSTRAP_SECRET");
       const provided = req.headers.get("x-bootstrap-secret") || "";
-      if (!bootstrapSecret || provided !== bootstrapSecret) {
+      if (!bootstrapSecret || !timingSafeEqualStr(provided, bootstrapSecret)) {
         return json({ error: "Unauthorized: bootstrap secret required for reset" }, 401);
       }
       const userId = adminRows![0].user_id;

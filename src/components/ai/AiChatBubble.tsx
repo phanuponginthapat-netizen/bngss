@@ -565,7 +565,7 @@ export default function AiChatBubble() {
           remoteAudioRef.current = audio;
           audio.onended = () => { URL.revokeObjectURL(url); resolve("ok"); };
           audio.onerror = () => { URL.revokeObjectURL(url); resolve("fallback"); };
-          await audio.play().catch(() => resolve("fallback"));
+          await audio.play().catch(() => { URL.revokeObjectURL(url); resolve("fallback"); });
         } catch {
           resolve("fallback");
         }

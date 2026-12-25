@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useUserRole } from "@/hooks/useUserRole";
@@ -227,7 +227,8 @@ const ScoreEntryTab = () => {
     queryKey: ["my_profile_for_grades", userId],
     enabled: !!userId,
     queryFn: async () => {
-      const { data } = await supabase.from("profiles").select("first_name, last_name, employee_code").eq("id", userId!).maybeSingle();
+      const { data, error } = await supabase.from("profiles").select("first_name, last_name, employee_code").eq("id", userId!).maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
@@ -237,14 +238,16 @@ const ScoreEntryTab = () => {
     enabled: !!userId && !isAdmin && !isDirector,
     queryFn: async () => {
       // Primary: lookup by user_id (unambiguous)
-      const { data: byUser } = await supabase.from("personnel").select("id").eq("user_id", userId!).maybeSingle();
+      const { data: byUser, error: byUserErr } = await supabase.from("personnel").select("id").eq("user_id", userId!).maybeSingle();
+      if (byUserErr) throw byUserErr;
       if (byUser) return byUser;
       // Fallback: name match (legacy)
       if (myProfile?.first_name && myProfile?.last_name) {
-        const { data: byName } = await supabase
+        const { data: byName, error: byNameErr } = await supabase
           .from("personnel").select("id")
           .eq("first_name", myProfile.first_name).eq("last_name", myProfile.last_name)
           .maybeSingle();
+        if (byNameErr) throw byNameErr;
         return byName;
       }
       return null;
@@ -308,7 +311,8 @@ const ScoreEntryTab = () => {
     queryKey: ["subject_indicators", currentAssignment?.subject_id],
     queryFn: async () => {
       if (!currentAssignment?.subject_id) return [];
-      const { data } = await supabase.from("subject_indicators").select("*").eq("subject_id", currentAssignment.subject_id).order("sort_order");
+      const { data, error } = await supabase.from("subject_indicators").select("*").eq("subject_id", currentAssignment.subject_id).order("sort_order");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!currentAssignment?.subject_id,
@@ -318,7 +322,8 @@ const ScoreEntryTab = () => {
     queryKey: ["subject_score_columns", currentAssignment?.subject_id],
     queryFn: async () => {
       if (!currentAssignment?.subject_id) return [];
-      const { data } = await supabase.from("subject_score_columns").select("*").eq("subject_id", currentAssignment.subject_id).order("sort_order");
+      const { data, error } = await supabase.from("subject_score_columns").select("*").eq("subject_id", currentAssignment.subject_id).order("sort_order");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!currentAssignment?.subject_id,
@@ -328,9 +333,10 @@ const ScoreEntryTab = () => {
     queryKey: ["subject_weights", currentAssignment?.subject_id],
     queryFn: async () => {
       if (!currentAssignment?.subject_id) return null;
-      const { data } = await supabase.from("subjects")
+      const { data, error } = await supabase.from("subjects")
         .select("id, weight_assignment, weight_midterm, weight_final, weight_attendance, hours_per_week, weeks_per_semester, pp5_period_dates, semester, academic_year")
         .eq("id", currentAssignment.subject_id).maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!currentAssignment?.subject_id,
@@ -356,7 +362,8 @@ const ScoreEntryTab = () => {
     queryKey: ["students_for_grading", currentAssignment?.classroom_id],
     queryFn: async () => {
       if (!currentAssignment?.classroom_id) return [];
-      const { data } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", currentAssignment.classroom_id).eq("status", "active").order("student_code");
+      const { data, error } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", currentAssignment.classroom_id).eq("status", "active").order("student_code");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!currentAssignment?.classroom_id,
@@ -1048,22 +1055,30 @@ const ScoreViewTab = () => {
   const [gradeLevel, setGradeLevel] = useState("");
   const [classroomId, setClassroomId] = useState("");
   const [subjectId, setSubjectId] = useState("");
-  const [semester, setSemester] = useState("1");
-  const { currentAcademicYear, isReady: termReady } = useAcademicYear();
+  const { currentAcademicYear, currentSemester: _curSem, isReady: termReady, isLoading: calendarLoading, error: calendarError } = useAcademicYear();
+  const [semester, setSemester] = useState(String(_curSem || 1));
+  const _semSynced = useRef(false);
+  useEffect(() => {
+    if (!_semSynced.current && !calendarLoading && !calendarError) {
+      _semSynced.current = true;
+      setSemester(String(_curSem));
+    }
+  }, [_curSem, calendarLoading, calendarError]);
   const [yearOverride, setYearOverride] = useState<number>();
   const yearBE = yearOverride ?? currentAcademicYear;
   const scoreYear = yearBE > 2400 ? yearBE - BE_OFFSET : yearBE;
   const schoolInfo = useSchoolInfo();
 
-  const { data: allClassrooms = [] } = useQuery({ queryKey: ["classrooms"], queryFn: async () => { const { data } = await supabase.from("classrooms").select("*").order("grade_level").order("name"); return data || []; } });
-  const { data: allSubjects = [] } = useQuery({ queryKey: ["subjects"], queryFn: async () => { const { data } = await supabase.from("subjects").select("*").order("code"); return data || []; } });
+  const { data: allClassrooms = [] } = useQuery({ queryKey: ["classrooms"], queryFn: async () => { const { data, error } = await supabase.from("classrooms").select("*").order("grade_level").order("name"); if (error) throw error; return data || []; } });
+  const { data: allSubjects = [] } = useQuery({ queryKey: ["subjects"], queryFn: async () => { const { data, error } = await supabase.from("subjects").select("*").order("code"); if (error) throw error; return data || []; } });
 
   // Get current user's personnel row, then their teacher_assignments (only their assigned subject+classroom pairs)
   const { data: myPersonnel } = useQuery({
     queryKey: ["pp5_view_personnel", userId],
     enabled: !!userId && !isAdmin && !isDirector,
     queryFn: async () => {
-      const { data } = await supabase.from("personnel").select("id").eq("user_id", userId!).maybeSingle();
+      const { data, error } = await supabase.from("personnel").select("id").eq("user_id", userId!).maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
@@ -1074,7 +1089,8 @@ const ScoreViewTab = () => {
     queryFn: async () => {
       let q = supabase.from("teacher_assignments").select("subject_id, classroom_id");
       if (!isAdmin && !isDirector && myPersonnel?.id) q = q.eq("personnel_id", myPersonnel.id);
-      const { data } = await q;
+      const { data, error } = await q;
+      if (error) throw error;
       return data || [];
     },
   });
@@ -1096,7 +1112,8 @@ const ScoreViewTab = () => {
     queryKey: ["pp5_students", classroomId],
     queryFn: async () => {
       if (!classroomId) return [];
-      const { data } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", classroomId).eq("status", "active").order("student_code");
+      const { data, error } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", classroomId).eq("status", "active").order("student_code");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!classroomId,
@@ -1136,7 +1153,8 @@ const ScoreViewTab = () => {
     queryKey: ["pp5_teacher", subjectId, classroomId],
     queryFn: async () => {
       if (!subjectId || !classroomId) return null;
-      const { data } = await supabase.from("teacher_assignments").select("*, personnel(*)").eq("subject_id", subjectId).eq("classroom_id", classroomId).maybeSingle();
+      const { data, error } = await supabase.from("teacher_assignments").select("*, personnel(*)").eq("subject_id", subjectId).eq("classroom_id", classroomId).maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!subjectId && !!classroomId,
@@ -1498,9 +1516,15 @@ const FileTab = () => {
 
   const handleDelete = async (id: string, filePath: string) => {
     if (!(await swal.confirm({ title: "ต้องการลบไฟล์นี้หรือไม่?", danger: true }))) return;
-    await supabase.storage.from("pp5-files").remove([filePath]);
     const { error } = await supabase.from("pp5_files").delete().eq("id", id);
     if (error) { toast.error(saveErrorMessage(error)); return; }
+    if (filePath) {
+      const { error: storageErr } = await supabase.storage.from("pp5-files").remove([filePath]);
+      if (storageErr) {
+        console.warn("[Pp5Page] failed to remove pp5-files object:", storageErr);
+        toast.warning("ลบข้อมูลแล้ว แต่ลบไฟล์ในที่เก็บไม่สำเร็จ");
+      }
+    }
     toast.success("ลบไฟล์สำเร็จ");
     qc.invalidateQueries({ queryKey: ["pp5_files"] });
   };
@@ -1732,26 +1756,35 @@ const AssessmentTab = () => {
     queryKey: ["my_profile_for_assessment", userId],
     enabled: !!userId && !isAdmin && !isDirector,
     queryFn: async () => {
-      const { data } = await supabase.from("profiles").select("first_name, last_name").eq("id", userId!).maybeSingle();
+      const { data, error } = await supabase.from("profiles").select("first_name, last_name").eq("id", userId!).maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
 
   const { data: myPersonnel } = useQuery({
-    queryKey: ["my_personnel_assessment", myProfile?.first_name],
-    enabled: !!myProfile?.first_name && !isAdmin && !isDirector,
+    queryKey: ["my_personnel_assessment", userId, myProfile?.first_name, myProfile?.last_name],
+    enabled: !!userId && !isAdmin && !isDirector,
     queryFn: async () => {
-      const { data } = await supabase.from("personnel").select("id").eq("first_name", myProfile!.first_name!).eq("last_name", myProfile!.last_name!).maybeSingle();
-      return data;
+      const { data: byUser, error: byUserErr } = await supabase.from("personnel").select("id").eq("user_id", userId!).maybeSingle();
+      if (byUserErr) throw byUserErr;
+      if (byUser) return byUser;
+      if (myProfile?.first_name && myProfile?.last_name) {
+        const { data: byName, error: byNameErr } = await supabase.from("personnel").select("id").eq("first_name", myProfile.first_name).eq("last_name", myProfile.last_name).maybeSingle();
+        if (byNameErr) throw byNameErr;
+        return byName;
+      }
+      return null;
     },
   });
 
   const { currentAcademicYear: taYearBE, currentSemester: taSem, isReady: taTermReady } = useAcademicYear();
+  const taYearCE = taYearBE > 2400 ? taYearBE - BE_OFFSET : taYearBE;
   const { data: myAssignments = [] } = useQuery({
     queryKey: ["assessment_teacher_assignments", myPersonnel?.id, isAdmin, isDirector, taYearBE, taSem],
     queryFn: async () => {
       let query = supabase.from("teacher_assignments").select("*, personnel(*), subjects(*), classrooms(*)")
-        .eq("academic_year", taYearBE - BE_OFFSET).eq("semester", taSem)
+        .eq("academic_year", taYearCE).eq("semester", taSem)
         .order("created_at", { ascending: false });
       if (!isAdmin && !isDirector && myPersonnel?.id) {
         query = query.eq("personnel_id", myPersonnel.id);
@@ -1782,7 +1815,8 @@ const AssessmentTab = () => {
   const { data: criteria = [] } = useQuery({
     queryKey: ["assessment_criteria"],
     queryFn: async () => {
-      const { data } = await supabase.from("assessment_criteria").select("*").eq("is_active", true).order("sort_order");
+      const { data, error } = await supabase.from("assessment_criteria").select("*").eq("is_active", true).order("sort_order");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -1793,24 +1827,30 @@ const AssessmentTab = () => {
     queryKey: ["students_for_assessment", currentAssignment?.classroom_id],
     queryFn: async () => {
       if (!currentAssignment?.classroom_id) return [];
-      const { data } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", currentAssignment.classroom_id).eq("status", "active").order("student_code");
+      const { data, error } = await supabase.from("students").select("id, student_code, prefix, first_name, last_name, gender").eq("classroom_id", currentAssignment.classroom_id).eq("status", "active").order("student_code");
+      if (error) throw error;
       return data || [];
     },
     enabled: !!currentAssignment?.classroom_id,
   });
 
   const { data: scores = [] } = useQuery({
-    queryKey: ["assessment_scores", selectedCategory, currentAssignment?.classroom_id],
+    queryKey: ["assessment_scores", selectedCategory, currentAssignment?.classroom_id, taSem, taYearCE],
     queryFn: async () => {
       if (!currentAssignment?.classroom_id) return [];
       const studentIds = students.map((s: any) => s.id);
       if (studentIds.length === 0) return [];
       const criteriaIds = filteredCriteria.map((c: any) => c.id);
       if (criteriaIds.length === 0) return [];
-      const { data } = await supabase.from("student_assessment_scores").select("*").in("student_id", studentIds).in("criteria_id", criteriaIds);
+      const { data, error } = await supabase.from("student_assessment_scores").select("*")
+        .in("student_id", studentIds)
+        .in("criteria_id", criteriaIds)
+        .eq("semester", taSem)
+        .eq("academic_year", taYearCE);
+      if (error) throw error;
       return data || [];
     },
-    enabled: !!currentAssignment?.classroom_id && students.length > 0 && filteredCriteria.length > 0,
+    enabled: taTermReady && !!currentAssignment?.classroom_id && students.length > 0 && filteredCriteria.length > 0,
   });
 
   const getStudentScore = (studentId: string, criteriaId: string) => {
@@ -1856,18 +1896,28 @@ const AssessmentTab = () => {
   };
 
   const handleSingleScore = async (studentId: string, criteriaId: string, score: number) => {
+    if (!taTermReady || ![1, 2, 3].includes(taSem) || !Number.isInteger(taYearCE) || taYearCE <= 1900 || taYearCE >= 2200) {
+      toast.error("ข้อมูลภาคเรียนหรือปีการศึกษายังไม่พร้อม กรุณาลองใหม่");
+      return;
+    }
     const level = score >= 9 ? "excellent" : score >= 7 ? "good" : score >= 5 ? "moderate" : "needs_improvement";
     const { error } = await supabase.from("student_assessment_scores").upsert({
       student_id: studentId,
       criteria_id: criteriaId,
       score,
       level,
+      semester: taSem,
+      academic_year: taYearCE,
     }, { onConflict: "student_id,criteria_id,semester,academic_year" });
     if (error) toast.error(saveErrorMessage(error));
     else qc.invalidateQueries({ queryKey: ["assessment_scores"] });
   };
 
   const handleBulkApply = async (criteriaId: string) => {
+    if (!taTermReady || ![1, 2, 3].includes(taSem) || !Number.isInteger(taYearCE) || taYearCE <= 1900 || taYearCE >= 2200) {
+      toast.error("ข้อมูลภาคเรียนหรือปีการศึกษายังไม่พร้อม กรุณาลองใหม่");
+      return;
+    }
     const score = bulkScores[criteriaId];
     if (!score || selectedStudents.length === 0) {
       toast.error("กรุณาเลือกนักเรียนและคะแนน");
@@ -1879,6 +1929,8 @@ const AssessmentTab = () => {
       criteria_id: criteriaId,
       score,
       level,
+      semester: taSem,
+      academic_year: taYearCE,
     }));
     const { error } = await supabase.from("student_assessment_scores").upsert(records, { onConflict: "student_id,criteria_id,semester,academic_year" });
     if (error) { toast.error(saveErrorMessage(error)); return; }

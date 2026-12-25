@@ -12,7 +12,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Printer, Loader2, Award, Search, Save } from "lucide-react";
-import { formatDateLongBE } from "@/lib/dateBE";
+import { formatDateLongBE, todayBangkok } from "@/lib/dateBE";
 import { getSchoolInfo } from "@/lib/schoolInfo";
 import { CertificateRenderer, type CertTemplate } from "@/components/certificates/CertificateRenderer";
 import BackButton from "@/components/BackButton";
@@ -34,7 +34,7 @@ export default function CertificatePrintPage() {
   const [awardText, setAwardText] = useState("ได้เข้าร่วมกิจกรรม");
   const [signerName, setSignerName] = useState("");
   const [signerPosition, setSignerPosition] = useState("ผู้อำนวยการโรงเรียน");
-  const [issueDate, setIssueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [issueDate, setIssueDate] = useState(() => todayBangkok());
   const [busy, setBusy] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
 

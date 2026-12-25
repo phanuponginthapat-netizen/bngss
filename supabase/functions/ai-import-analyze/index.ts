@@ -75,13 +75,13 @@ async function removeDriveJobFile(admin: any, path: string): Promise<void> {
 
 // ตาราง + columns ที่อนุญาต (รวม _lookup fields ที่จะถูก resolve ฝั่ง execute)
 const ALLOWED_TABLES: Record<string, { description: string; columns: Record<string, string> }> = {
-  news: {
+  news_posts: {
     description: "ข่าวสาร/ประกาศโรงเรียน",
     columns: { title: "string จำเป็น", content: "string", category: "string", published_at: "ISO timestamp" },
   },
-  school_events: {
+  academic_events: {
     description: "กิจกรรม/ปฏิทินโรงเรียน",
-    columns: { title: "string จำเป็น", description: "string", event_date: "YYYY-MM-DD", location: "string" },
+    columns: { title: "string จำเป็น", description: "string", event_date: "YYYY-MM-DD", end_date: "YYYY-MM-DD", location: "string", event_type: "string" },
   },
   classrooms: {
     description: "ห้องเรียน เช่น ป.1/1 ม.3/2",
@@ -166,7 +166,7 @@ const ALLOWED_TABLES: Record<string, { description: string; columns: Record<stri
       academic_year: "number",
     },
   },
-  student_leave: {
+  student_leaves: {
     description: "ใบลานักเรียน",
     columns: {
       student_code: "string (lookup→student_id)",
@@ -174,7 +174,7 @@ const ALLOWED_TABLES: Record<string, { description: string; columns: Record<stri
       reason: "string", status: "pending/approved/rejected",
     },
   },
-  staff_leave: {
+  staff_leaves: {
     description: "ใบลาบุคลากร",
     columns: {
       employee_code: "string (lookup→personnel_id)",
@@ -260,8 +260,10 @@ Deno.serve(async (req) => {
     if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const admin = createClient(supabaseUrl, serviceKey);
-    const { data: roleRow } = await admin.from("user_roles").select("role").eq("user_id", user.id).in("role", ["admin"]).limit(1).maybeSingle();
-    if (!roleRow) {
+    const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", user.id);
+    if (roleErr) return jsonResponse({ error: "role_lookup_failed" }, 500);
+    const roleList = (roleRows ?? []).map((r: any) => String(r.role));
+    if (roleList.includes("observer") || !roleList.includes("admin")) {
       return new Response(JSON.stringify({ error: "Forbidden — admin only" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 

@@ -7,10 +7,14 @@
 //   2) multipart/form-data (field: file|image|snapshot + camera_id, ...)
 //   3) application/json { camera_id, image_base64|image_url, bbox, confidence, ... }
 //
-// Auth: header `x-bridge-key` (หรือ ?key=) เทียบกับ secret WIZMIND_BRIDGE_KEY
+// Auth: header `x-bridge-key` (or Authorization: Bearer) เทียบกับ secret WIZMIND_BRIDGE_KEY
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getSecret } from "../_shared/getSecret.ts";
-import { generateWizmindBridgeKey } from "../_shared/provisionSecrets.ts";
+import { timingSafeEqualStr } from "../_shared/callerAuth.ts";
+import { bkkDateISO } from "../_shared/thaiDate.ts";
+
+const ALLOWED_IMAGE_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -28,9 +32,18 @@ function extFor(mime: string) {
   return "jpg";
 }
 
+function normalizeMime(raw: string): string {
+  const m = raw.split(";")[0].trim().toLowerCase();
+  return m === "image/jpg" ? "image/jpeg" : m;
+}
+
 function b64ToBytes(b64: string): Uint8Array {
   const clean = b64.replace(/^data:[^;]+;base64,/, "").replace(/\s/g, "");
+  if (clean.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 8) {
+    throw new Error("image_too_large");
+  }
   const bin = atob(clean);
+  if (bin.length > MAX_IMAGE_BYTES) throw new Error("image_too_large");
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
@@ -41,16 +54,12 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   const url = new URL(req.url);
-  const provided = req.headers.get("x-bridge-key") || url.searchParams.get("key") || "";
-  let expected = (await getSecret("WIZMIND_BRIDGE_KEY")) || Deno.env.get("WIZMIND_BRIDGE_KEY") || "";
-  if (!expected) {
-    // สร้างคีย์ให้อัตโนมัติในการเรียกครั้งแรก (ดูค่าได้ที่หน้า Secrets ของระบบ)
-    try { expected = await generateWizmindBridgeKey(); } catch { /* ignore */ }
-    if (!expected) return json({ error: "bridge_key_not_configured" }, 503);
-    return json({ error: "bridge_key_provisioned", hint: "คีย์ถูกสร้างใหม่แล้ว — ดูค่าที่หน้าตั้งค่า Secrets (WIZMIND_BRIDGE_KEY)" }, 401);
-  }
-  if (provided !== expected) return json({ error: "unauthorized" }, 401);
-
+  const authHeader = req.headers.get("authorization") || "";
+  const bearer = authHeader.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
+  const provided = (req.headers.get("x-bridge-key") || bearer || "").trim();
+  const expected = ((await getSecret("WIZMIND_BRIDGE_KEY").catch(() => null)) || "").trim();
+  if (!expected) return json({ error: "bridge_key_not_configured" }, 503);
+  if (!provided || !timingSafeEqualStr(provided, expected)) return json({ error: "unauthorized" }, 401);
 
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -71,6 +80,7 @@ Deno.serve(async (req) => {
       const form = await req.formData();
       const f = (form.get("file") || form.get("image") || form.get("snapshot")) as File | null;
       if (f) {
+        if (f.size > MAX_IMAGE_BYTES) return json({ error: "image_too_large" }, 413);
         bytes = new Uint8Array(await f.arrayBuffer());
         mime = f.type || mime;
       }
@@ -99,24 +109,32 @@ Deno.serve(async (req) => {
       // image_url is intentionally not fetched server-side (prevents requests to arbitrary addresses);
       // bridges must send the snapshot as image_base64.
     } else if (ctype.startsWith("image/")) {
+      const contentLen = Number(req.headers.get("content-length") || 0);
+      if (contentLen > MAX_IMAGE_BYTES) return json({ error: "image_too_large" }, 413);
       bytes = new Uint8Array(await req.arrayBuffer());
       mime = ctype.split(";")[0];
       const c = url.searchParams.get("confidence");
       if (c) confidence = Number(c);
     } else {
       // กล้องบางรุ่นส่ง body เป็น binary โดยไม่ตั้ง content-type
+      const contentLen = Number(req.headers.get("content-length") || 0);
+      if (contentLen > MAX_IMAGE_BYTES) return json({ error: "image_too_large" }, 413);
       bytes = new Uint8Array(await req.arrayBuffer());
     }
   } catch (e) {
-    return json({ error: "bad_request", detail: String(e) }, 400);
+    const msg = String((e as Error)?.message || e);
+    if (msg === "image_too_large") return json({ error: "image_too_large" }, 413);
+    return json({ error: "bad_request" }, 400);
   }
 
+  mime = normalizeMime(mime);
+  if (!ALLOWED_IMAGE_MIME.has(mime)) return json({ error: "unsupported_image_type" }, 415);
   if (!cameraId) cameraId = "unknown";
   if (!bytes || bytes.byteLength < 512) return json({ error: "no_image" }, 400);
-  if (bytes.byteLength > 5 * 1024 * 1024) return json({ error: "image_too_large" }, 413);
+  if (bytes.byteLength > MAX_IMAGE_BYTES) return json({ error: "image_too_large" }, 413);
 
   const now = new Date();
-  const day = now.toISOString().slice(0, 10);
+  const day = bkkDateISO(now);
   const safeCam = cameraId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "cam";
   const path = `${day}/${safeCam}/${now.getTime()}-${crypto.randomUUID().slice(0, 8)}.${extFor(mime)}`;
 
@@ -130,7 +148,8 @@ Deno.serve(async (req) => {
       upsert: false,
     });
   } catch (upErr: any) {
-    return json({ error: "upload_failed", detail: String(upErr?.message || upErr) }, 500);
+    console.error("[wizmind-bridge] upload failed", upErr?.message || upErr);
+    return json({ error: "upload_failed" }, 500);
   }
 
   const { data: row, error: insErr } = await admin
@@ -147,7 +166,10 @@ Deno.serve(async (req) => {
     })
     .select("id, created_at")
     .single();
-  if (insErr) return json({ error: "insert_failed", detail: insErr.message }, 500);
+  if (insErr) {
+    console.error("[wizmind-bridge] insert failed", insErr.message);
+    return json({ error: "insert_failed" }, 500);
+  }
 
   // signed URL ให้ bridge ตรวจสอบภาพได้ทันที (อายุ 10 นาที)
   const snapshotUrl = await signDriveObjectUrl(admin, "camera-events", path, 600).catch(() => null);

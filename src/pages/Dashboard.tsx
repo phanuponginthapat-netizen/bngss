@@ -433,7 +433,7 @@ const Dashboard = () => {
                 {stats.recentNews.slice(0, 4).map((n: any) => {
                   const d = new Date(n.published_at || n.created_at || Date.now());
                   return (
-                    <button key={n.id} onClick={(e) => { e.stopPropagation(); navigate(`/news/${n.id}`); }} className="w-full text-left group block">
+                    <button key={n.id} onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/news/${n.id}`); }} className="w-full text-left group block">
                       <p className={`text-[10px] ${theme.text} font-medium mb-0.5`}>
                         {d.toLocaleDateString(lang === "th" ? "th-TH-u-ca-buddhist" : "en-GB", { day: "numeric", month: "short" })}
                       </p>
@@ -503,7 +503,7 @@ const Dashboard = () => {
     module_hub: (color) => {
       const theme = COLOR_THEMES[color];
       return (
-        <Card className={`h-full border border-border/50 shadow-elevated rounded-2xl cursor-pointer hover:shadow-card-hover hover:-translate-y-0.5 transition-all ring-1 ring-black/[0.02] dark:ring-white/[0.04] ${theme.soft}`} onClick={() => navigate("/dashboard/hub")}>
+        <Card className={`h-full border border-border/50 shadow-elevated rounded-2xl cursor-pointer hover:shadow-card-hover hover:-translate-y-0.5 transition-all ring-1 ring-black/[0.02] dark:ring-white/[0.04] ${theme.soft}`} onClick={() => navigate("/dashboard")}>
           <CardContent className="p-5 flex items-center gap-4 h-full min-h-32">
             <div className={`w-12 h-12 rounded-xl ${theme.gradient} flex items-center justify-center text-primary-foreground shrink-0 shadow-sm`}>
               <Network className="h-6 w-6" />

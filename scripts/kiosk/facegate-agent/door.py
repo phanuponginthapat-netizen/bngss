@@ -46,6 +46,8 @@ _state: dict[str, object] = {
     "opens": 0,
 }
 _serial = None
+_last_connect_attempt = 0.0
+CONNECT_BACKOFF_S = 10.0
 
 
 def _find_port() -> str | None:
@@ -65,7 +67,8 @@ def _find_port() -> str | None:
 
 def _connect() -> bool:
     """Open the serial port. Caller holds the lock."""
-    global _serial
+    global _serial, _last_connect_attempt
+    _last_connect_attempt = time.monotonic()
     if serial is None:
         _state["last_error"] = "ยังไม่ได้ติดตั้ง pyserial"
         return False
@@ -101,8 +104,11 @@ def _send(line: str) -> str | None:
             _serial.write((line + "\n").encode("ascii"))
             _serial.flush()
             reply = _serial.readline().decode("ascii", "ignore").strip()
+            if not reply:
+                _state["last_error"] = "micro:bit ไม่ตอบกลับ (timeout)"
+                return None
             _state["last_error"] = None
-            return reply or "OK"
+            return reply
         except Exception as exc:  # noqa: BLE001
             _state.update({"connected": False, "last_error": str(exc)[:200]})
             try:
@@ -184,7 +190,7 @@ def status() -> dict:
     if not connected:
         # cheap re-probe so the kiosk shows the door coming back on its own
         with _lock:
-            if _serial is None:
+            if _serial is None and (time.monotonic() - _last_connect_attempt) >= CONNECT_BACKOFF_S:
                 _connect()
         connected = bool(_state.get("connected"))
     return {

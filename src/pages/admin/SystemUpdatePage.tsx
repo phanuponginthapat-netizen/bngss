@@ -22,11 +22,12 @@ export default function SystemUpdatePage() {
   const { data: history = [] } = useQuery({
     queryKey: ["config_bundles"],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("config_bundles" as any)
         .select("*")
         .order("created_at", { ascending: false })
         .limit(20);
+      if (error) throw error;
       return (data || []) as any[];
     },
   });
@@ -37,10 +38,12 @@ export default function SystemUpdatePage() {
       const { data, error } = await supabase.functions.invoke("system-update", { body: { action: "export", scope } });
       if (error) throw error;
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = objectUrl;
       a.download = `smart-school-${scope}-${todayBangkok()}.json`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       toast.success(lang === "th" ? "ดาวน์โหลด bundle แล้ว" : "Bundle downloaded");
     } catch (e: any) {
       toast.error(saveErrorMessage(e));
@@ -51,26 +54,11 @@ export default function SystemUpdatePage() {
     const key = bucket ? `backup-${bucket}` : `backup-${mode}`;
     setLoading(key);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const qs = mode === "storage" ? `?mode=storage&bucket=${encodeURIComponent(bucket!)}` : `?mode=tables`;
-      const url = `${getBackendConfig().url}/functions/v1/system-backup${qs}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-          apikey: getBackendConfig().anonKey,
-        },
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      const tag = bucket ? `storage-${bucket}` : "tables";
-      a.download = `smart-school-${tag}-${todayBangkok()}.zip`;
-      a.click();
-      toast.success(lang === "th" ? "ดาวน์โหลดสำเร็จ" : "Downloaded");
-    } catch (e: any) {
-      toast.error(saveErrorMessage(e));
+      toast.info(
+        lang === "th"
+          ? "Endpoint สำรองข้อมูลเดิม (system-backup) ถูกปิดใช้งานในโหมด Cloud-only — ข้อมูลเดิมยังอยู่ครบถ้วน กรุณาใช้หน้า External Backup หรือเครื่องมือของ Cloud แทน"
+          : "Legacy system-backup endpoint is disabled in cloud-only mode.",
+      );
     } finally { setLoading(null); }
   };
 
@@ -78,7 +66,7 @@ export default function SystemUpdatePage() {
     queryKey: ["storage_buckets"],
     queryFn: async () => {
       const { data, error } = await supabase.storage.listBuckets();
-      if (error) return [];
+      if (error) throw error;
       return (data || []).map((b) => b.name);
     },
   });

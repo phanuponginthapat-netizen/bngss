@@ -13,7 +13,9 @@ Responsibilities
 Start with:  python agent.py
 """
 
+import asyncio
 import base64
+import hmac
 import io
 from datetime import datetime, timezone, timedelta
 import json
@@ -53,11 +55,13 @@ def _load_config_file() -> None:
 
 _load_config_file()
 
+import disk_guard
+
 if FROZEN and sys.stdout is None:
     try:
         _log_dir = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "FaceGate")
         os.makedirs(_log_dir, exist_ok=True)
-        sys.stdout = sys.stderr = open(os.path.join(_log_dir, "agent.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = disk_guard.RotatingLogWriter(os.path.join(_log_dir, "agent.log"))
     except OSError:
         pass
 
@@ -66,6 +70,7 @@ import numpy as np
 import requests
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import clock
 import door
 import power
@@ -91,7 +96,7 @@ from pydantic import BaseModel
 # and extra kiosks run as satellites (FACEGATE_HUB_URL=http://<hub-ip>:8899) that
 # scan with their own camera but read and write the hub's database.
 STANDALONE = os.environ.get("FACEGATE_STANDALONE", "") in ("1", "true", "on", "yes")
-PORT_ENV = int(os.environ.get("FACEGATE_PORT", "8899"))
+PORT = int(os.environ.get("FACEGATE_PORT", "8899"))
 
 
 def _hub_url() -> str:
@@ -112,13 +117,12 @@ if SATELLITE:
 CLOUD_URL = (
     HUB_URL
     if SATELLITE
-    else f"http://127.0.0.1:{PORT_ENV}/local"
+    else f"http://127.0.0.1:{PORT}/local"
     if STANDALONE
     else cloud_api_url(os.environ.get("FACEGATE_CLOUD_URL"))
 )
 DEVICE_KEY = os.environ.get("FACEGATE_DEVICE_KEY", "local") if STANDALONE else os.environ.get("FACEGATE_DEVICE_KEY", "")
 SYNC_SECONDS = int(os.environ.get("FACEGATE_SYNC_SECONDS", "120"))
-PORT = int(os.environ.get("FACEGATE_PORT", "8899"))
 AGENT_VERSION = "1.15.3"
 
 
@@ -141,11 +145,54 @@ os.makedirs(IMAGE_DIR, exist_ok=True)
 
 HEADERS = {"x-device-key": DEVICE_KEY, "content-type": "application/json"}
 
+def _public_origin() -> str:
+    raw = (os.environ.get("FACEGATE_SITE_URL") or "").strip().rstrip("/")
+    if raw.startswith(("https://", "http://")):
+        return raw
+    return "https://bngss.online"
+
+
+_ALLOWED_ORIGINS = [
+    "https://bngss.online",
+    "https://www.bngss.online",
+    "https://bngss.lovable.app",
+    "capacitor://localhost",
+    "https://localhost",
+    "http://localhost",
+]
+_cfg_origin = _public_origin()
+if _cfg_origin not in _ALLOWED_ORIGINS:
+    _ALLOWED_ORIGINS.append(_cfg_origin)
+
+
+def _is_authorized_lan(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    if host in ("127.0.0.1", "::1", "localhost"):
+        return True
+    if not DEVICE_KEY:
+        return False
+    provided = (request.headers.get("x-device-key") or "").strip()
+    if not provided:
+        auth = (request.headers.get("authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            provided = auth[7:].strip()
+    return bool(provided) and hmac.compare_digest(
+        provided.encode("utf-8"), DEVICE_KEY.encode("utf-8")
+    )
+
+
+def _require_lan_auth(request: Request):
+    if not _is_authorized_lan(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return None
+
+
 app = FastAPI(title="FaceGate Agent")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -273,10 +320,20 @@ outbox_lock = threading.Lock()
 
 # --- Local cache -----------------------------------------------------------
 def write_json_atomic(path: str, payload: Any) -> None:
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
-    os.replace(tmp, path)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_json(path: str, fallback: Any) -> Any:
@@ -329,8 +386,9 @@ def load_cache() -> None:
     faces = read_json(FACES_FILE, {}) or {}
     students = read_json(STUDENTS_FILE, []) or []
     settings = read_json(SETTINGS_FILE, {}) or {}
-    local_memory.update(read_json(os.path.join(os.path.dirname(FACES_FILE), 'face-memory.json'), {}) or {})
+    loaded_memory = read_json(os.path.join(os.path.dirname(FACES_FILE), 'face-memory.json'), {}) or {}
     with lock:
+        local_memory.update(loaded_memory)
         state["faces"] = {k: v for k, v in faces.items() if isinstance(v, dict)}
         state["students"] = {s["id"]: s for s in students if isinstance(s, dict)}
         state["settings"] = native_settings.merge(settings)
@@ -348,8 +406,10 @@ def prune_images(valid_ids: set[str]) -> None:
 
 
 def cache_image(face_id: str, data: bytes) -> None:
+    if disk_guard.is_critical(CACHE_DIR):
+        return
     try:
-        tmp = os.path.join(IMAGE_DIR, f"{face_id}.tmp")
+        tmp = os.path.join(IMAGE_DIR, f"{face_id}.{os.getpid()}.{threading.get_ident()}.tmp")
         with open(tmp, "wb") as fh:
             fh.write(data)
         os.replace(tmp, os.path.join(IMAGE_DIR, f"{face_id}.jpg"))
@@ -399,13 +459,40 @@ def queue_attendance(payload: dict) -> bool:
     return True
 
 
+def _prune_recent_ok_locked(today: str) -> None:
+    prefix = f"{today}:"
+    for key in [k for k in _recent_ok if not k.startswith(prefix)]:
+        _recent_ok.pop(key, None)
+
+
+def _effective_direction(direction, settings: dict, now_utc: datetime) -> str:
+    if direction in ("in", "out"):
+        return direction
+    default_dir = settings.get("device_default_direction")
+    if default_dir in ("in", "out"):
+        return default_dir
+    try:
+        return evaluate_school_scan(settings, None, now_utc)["direction"]
+    except ValueError:
+        now_bkk = now_utc.astimezone(timezone(timedelta(hours=7)))
+        cutoff = str(settings.get("face_scan_mode_cutoff") or "12:00")
+        try:
+            ch, cm = map(int, cutoff.split(":", 1))
+            return "in" if (now_bkk.hour * 60 + now_bkk.minute) < (ch * 60 + cm) else "out"
+        except ValueError:
+            return "in" if now_bkk.hour < 12 else "out"
+
+
 def _scanned_today(sid: str, direction, settings: dict) -> bool:
     """Whether this person already has a scan today for the effective direction."""
-    today = clock.now_tz(timezone(timedelta(hours=7))).date().isoformat()
-    d = direction if direction in ("in", "out") else (settings.get("device_default_direction") or "in")
+    now_utc = clock.now_tz(timezone.utc)
+    today = now_utc.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+    d = _effective_direction(direction, settings, now_utc)
     with lock:
+        _prune_recent_ok_locked(today)
         confirmed = state.get("scan_date") == today and (sid, d) in state.get("confirmed_scans", set())
-    return confirmed or f"{today}:{sid}:{d}" in _recent_ok
+        recent = f"{today}:{sid}:{d}" in _recent_ok
+    return confirmed or recent
 
 
 def submit_attendance_fast(payload: dict, settings: dict, delay: int, extra: dict | None = None) -> dict:
@@ -434,12 +521,13 @@ def submit_attendance_fast(payload: dict, settings: dict, delay: int, extra: dic
     payload["direction"] = rule["direction"]
     today = clock.now_tz(timezone(timedelta(hours=7))).date().isoformat()
     duplicate_key = f"{today}:{sid}:{rule['direction']}"
+    now = time.time()
     with lock:
+        _prune_recent_ok_locked(today)
         confirmed = state.get("scan_date") == today and (sid, rule["direction"]) in state.get("confirmed_scans", set())
+        last = _recent_ok.get(duplicate_key)
     is_staff = person.get("person_type") == "staff"
     cooldown_s = float(settings.get("duplicate_cooldown_minutes") or 0) * 60
-    now = time.time()
-    last = _recent_ok.get(duplicate_key)
     if not is_staff and (confirmed or (last is not None and cooldown_s > 0 and now - last < cooldown_s)):
         return {**(extra or {}), "result": "duplicate", "student_id": sid, "name": name,
                 "message": f"{name} บันทึกเวลาไปแล้ววันนี้",
@@ -447,7 +535,8 @@ def submit_attendance_fast(payload: dict, settings: dict, delay: int, extra: dic
                 "next_delay_seconds": 1}
     if not queue_attendance(payload):
         return {"result": "denied", "message": "เก็บผลสแกนไม่สำเร็จ กรุณาสแกนใหม่", "next_delay_seconds": 2}
-    _recent_ok[duplicate_key] = now
+    with lock:
+        _recent_ok[duplicate_key] = now
     out = payload.get("direction") == "out"
     welcome = settings.get("voice_welcome_text") or "ยินดีต้อนรับ"
     return door_react({**(extra or {}), "result": "ok", "student_id": sid, "name": name, "student": person, "avatar_url": person.get("avatar_url"), "direction": rule["direction"], "upload_status": "pending", "scanned_at": payload["scanned_at"],
@@ -613,17 +702,83 @@ def crop_face_jpeg(bgr: np.ndarray, face, margin: float = 0.35) -> str | None:
     return base64.b64encode(buf).decode() if ok else None
 
 
+_disk_guard_lock = threading.Lock()
+_disk_guard_stats: dict[str, Any] = {}
+
+
+def _disk_extra_dirs() -> list[str]:
+    dirs = [os.path.dirname(os.path.abspath(__file__))]
+    if FROZEN:
+        dirs.append(os.path.dirname(sys.executable))
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        dirs.append(os.path.join(local_app, "FaceGate"))
+    dirs.append(os.path.join(os.path.expanduser("~"), ".facegate"))
+    return dirs
+
+
+def run_disk_maintenance(active_face_ids: set[str] | None = None) -> dict[str, Any]:
+    try:
+        summary = disk_guard.run_disk_cleanup(
+            CACHE_DIR,
+            active_face_ids=active_face_ids if active_face_ids else None,
+            extra_dirs=_disk_extra_dirs(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        free_mb = disk_guard.disk_free_mb(CACHE_DIR)
+        summary = {
+            "freed_bytes": 0,
+            "removed_files": 0,
+            "rotated_logs": 0,
+            "disk_free_mb": free_mb,
+            "level": disk_guard.disk_level(free_mb),
+            "error": str(exc)[:120],
+        }
+    with _disk_guard_lock:
+        _disk_guard_stats.clear()
+        _disk_guard_stats.update(summary)
+    if summary.get("removed_files") or summary.get("rotated_logs"):
+        print(
+            f"[disk] freed {summary['freed_bytes'] // 1024} KB "
+            f"(files={summary['removed_files']}, logs={summary['rotated_logs']}, "
+            f"free={summary.get('disk_free_mb')} MB, level={summary.get('level')})"
+        )
+    return summary
+
+
+def get_disk_guard_stats() -> dict[str, Any]:
+    with _disk_guard_lock:
+        if _disk_guard_stats:
+            return dict(_disk_guard_stats)
+    free_mb = disk_guard.disk_free_mb(CACHE_DIR)
+    return {
+        "freed_bytes": 0,
+        "removed_files": 0,
+        "rotated_logs": 0,
+        "disk_free_mb": free_mb,
+        "level": disk_guard.disk_level(free_mb),
+    }
+
+
+def disk_guard_loop() -> None:
+    while True:
+        summary = run_disk_maintenance()
+        free_mb = summary.get("disk_free_mb")
+        interval = 300 if (free_mb is not None and free_mb < disk_guard.WARN_FREE_MB) else 1800
+        time.sleep(interval)
+
+
 def device_health() -> dict:
     """Free disk space, camera and door status, reported on every sync so the
     school sees a problem on the health page before it stops the kiosk."""
     info: dict[str, Any] = {}
-    try:
-        import shutil
-
-        usage = shutil.disk_usage(os.path.dirname(os.path.abspath(__file__)))
-        info["disk_free_mb"] = int(usage.free / (1024 * 1024))
-    except Exception:
-        pass
+    dg = get_disk_guard_stats()
+    free_mb = disk_guard.disk_free_mb(CACHE_DIR)
+    if free_mb is not None:
+        dg["disk_free_mb"] = free_mb
+        dg["level"] = disk_guard.disk_level(free_mb)
+        info["disk_free_mb"] = free_mb
+    info["disk_guard"] = dg
     cam = state.get("camera_ok")
     if isinstance(cam, bool):
         info["camera_ok"] = cam
@@ -633,8 +788,10 @@ def device_health() -> dict:
     except Exception:
         info["door_ok"] = False
     notes = []
-    if info.get("disk_free_mb") is not None and info["disk_free_mb"] < 1024:
-        notes.append("พื้นที่ดิสก์เหลือน้อย")
+    if info.get("disk_free_mb") is not None and info["disk_free_mb"] < disk_guard.CRITICAL_FREE_MB:
+        notes.append(f"พื้นที่ดิสก์วิกฤต ({info['disk_free_mb']} MB) ระบบล้างไฟล์ชั่วคราวแล้วแต่ยังไม่พอ")
+    elif info.get("disk_free_mb") is not None and info["disk_free_mb"] < disk_guard.LOW_FREE_MB:
+        notes.append(f"พื้นที่ดิสก์เหลือน้อย ({info['disk_free_mb']} MB) หลังล้างแคชอัตโนมัติ")
     if info.get("camera_ok") is False:
         notes.append("กล้องไม่ตอบสนอง")
     if info.get("door_ok") is False:
@@ -704,7 +861,9 @@ def sync_once() -> None:
         valid_ids = set(faces.keys())
 
     save_cache()
-    write_json_atomic(os.path.join(os.path.dirname(FACES_FILE), 'face-memory.json'), local_memory)
+    with lock:
+        memory_snapshot = {k: list(v) for k, v in local_memory.items()}
+    write_json_atomic(os.path.join(os.path.dirname(FACES_FILE), 'face-memory.json'), memory_snapshot)
     # Store every changed enrollment crop outside the live scan path.
     for item in changed:
         image = item.get('reference_image')
@@ -719,7 +878,9 @@ def sync_once() -> None:
                 cache_image(item['id'], response.content)
         except Exception as exc:
             print(f"[agent] reference photo unavailable: {item['id']}: {type(exc).__name__}")
-    prune_images(valid_ids)
+    if valid_ids:
+        prune_images(valid_ids)
+    run_disk_maintenance(active_face_ids=valid_ids if valid_ids else None)
     try:
         door.configure(door_cfg)
     except Exception as exc:  # noqa: BLE001
@@ -808,24 +969,39 @@ def process_pending(pending: list[dict]) -> None:
 
 # --- Remote control, stranger alerts, visitors and self-update ----------------
 
-_fails = {"count": 0, "last": 0.0, "reported": False, "escalated": False}
+_fails_lock = threading.Lock()
+_fails = {"count": 0, "last": 0.0, "reported": False, "escalated": False, "epoch": 0}
+
+
+def reset_failed_scans() -> None:
+    with _fails_lock:
+        _fails["count"] = 0
+        _fails["last"] = 0.0
+        _fails["reported"] = False
+        _fails["escalated"] = False
+        _fails["epoch"] += 1
 
 
 def note_failed_scan(snapshot: str | None) -> dict:
     """Capture once, report once, then escalate once on the fifth attempt."""
     now = time.time()
-    if now - _fails["last"] > 120:
-        _fails["count"] = 0
-        _fails["reported"] = False
-        _fails["escalated"] = False
-    _fails["last"] = now
-    _fails["count"] += 1
     with lock:
         threshold = max(5, int(state["settings"].get("failed_alert_threshold") or 5))
-    first_report = not _fails["reported"]
-    escalation = _fails["count"] >= threshold and not _fails["escalated"]
+    with _fails_lock:
+        if now - _fails["last"] > 120:
+            _fails["count"] = 0
+            _fails["reported"] = False
+            _fails["escalated"] = False
+            _fails["epoch"] += 1
+        _fails["last"] = now
+        _fails["count"] += 1
+        attempts = _fails["count"]
+        cycle_epoch = _fails["epoch"]
+        first_report = not _fails["reported"]
+        escalation = attempts >= threshold and not _fails["escalated"]
+        already_escalated = _fails["escalated"]
     if not first_report and not escalation:
-        return {"attempts": _fails["count"], "escalated": _fails["escalated"]}
+        return {"attempts": attempts, "escalated": already_escalated}
     message = (
         "บุคคลไม่ทราบชื่อกำลังพยายามบุกรุกโรงเรียน กรุณาดำเนินมาตรการรักษาความปลอดภัย"
         if escalation
@@ -836,7 +1012,7 @@ def note_failed_scan(snapshot: str | None) -> dict:
             f"{CLOUD_URL}/kiosk-api/alert",
             headers=HEADERS,
             json={
-                "attempts": _fails["count"],
+                "attempts": attempts,
                 "snapshot": snapshot if first_report else None,
                 "kind": "intrusion_attempt" if escalation else "unknown_person",
                 "message": message,
@@ -845,13 +1021,15 @@ def note_failed_scan(snapshot: str | None) -> dict:
             timeout=10,
         )
         response.raise_for_status()
-        if first_report:
-            _fails["reported"] = True
-        if escalation:
-            _fails["escalated"] = True
+        with _fails_lock:
+            if _fails["epoch"] == cycle_epoch:
+                if first_report:
+                    _fails["reported"] = True
+                if escalation:
+                    _fails["escalated"] = True
     except Exception as exc:  # noqa: BLE001
         print(f"[agent] alert failed: {exc}")
-    return {"attempts": _fails["count"], "escalated": escalation or _fails["escalated"]}
+    return {"attempts": attempts, "escalated": escalation or already_escalated}
 
 
 def log_visitor(snapshot: str | None, direction: str | None) -> dict | None:
@@ -1059,6 +1237,8 @@ def second_camera_loop() -> None:
     """Optional exit camera: scans on its own and records the set direction."""
     cap = None
     index = -1
+    cam_motion: dict[str, Any] = {"prev": None, "visual": None}
+    cam_scene_gate = power_profile.SceneGate(force_check_s=TUNING["force_check_s"])
     while True:
         with lock:
             wanted = int(state["settings"].get("second_camera_index", -1) or -1)
@@ -1082,7 +1262,12 @@ def second_camera_loop() -> None:
         try:
             ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
             if ok_jpg:
-                result = run_scan(base64.b64encode(buf).decode(), None if direction == "auto" else direction)
+                result = run_scan(
+                    base64.b64encode(buf).decode(),
+                    None if direction == "auto" else direction,
+                    motion=cam_motion,
+                    scene_gate=cam_scene_gate,
+                )
                 if result.get("result") == "ok":
                     time.sleep(float(result.get("next_delay_seconds") or 5))
         except Exception as exc:  # noqa: BLE001
@@ -1172,7 +1357,7 @@ def push_live_frame(image: str) -> None:
     with lock:
         if not state["settings"].get("live_view_enabled", True):
             return
-        status = str(state.get("last_status") or "")
+    status = ""
     now = time.time()
     # Stay silent when nobody is watching to stay within Supabase Free Tier limits.
     if now >= float(_live.get("fast_until") or 0):
@@ -1264,20 +1449,29 @@ def door_status():
 
 
 @app.post("/door/test")
-def door_test(req: DoorRequest):
+def door_test(req: DoorRequest, request: Request):
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     ok = door.open_door(req.seconds)
     return {"ok": ok, **door.status()}
 
 
 @app.post("/door/close")
-def door_close():
+def door_close(request: Request):
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     ok = door.close_door()
     return {"ok": ok, **door.status()}
 
 
 @app.post("/door/config")
-def door_config():
+def door_config(request: Request):
     """Re-send the servo settings from the cloud to the micro:bit."""
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     with lock:
         settings = dict(state["settings"])
     ok = door.configure(door_config_from_settings(settings))
@@ -1317,19 +1511,21 @@ def health():
         "door": door.status(),
         "power": power.status(),
         "perf": PERF.status(),
+        "disk_guard": get_disk_guard_stats(),
     }
 
 
 
 
 
+_motion_lock = threading.Lock()
 _motion: dict[str, Any] = {"prev": None, "visual": None}
 _scene_gate = power_profile.SceneGate(force_check_s=TUNING["force_check_s"])
 
 _clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
 
 
-def scene_is_static(bgr: np.ndarray) -> bool:
+def scene_is_static(bgr: np.ndarray, motion: dict[str, Any] | None = None, scene_gate=None) -> bool:
     """True when the frame looks the same as the previous one (nobody there).
 
     Detection + recognition are by far the heaviest part on a low-power CPU, so
@@ -1340,13 +1536,16 @@ def scene_is_static(bgr: np.ndarray) -> bool:
     detection is still forced about once a second, so a person standing
     perfectly still is never missed.
     """
+    target_motion = _motion if motion is None else motion
+    target_gate = _scene_gate if scene_gate is None else scene_gate
     small = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (64, 48))
-    prev = _motion.get("prev")
-    _motion["prev"] = small
-    if prev is None:
-        return False
-    diff = float(np.mean(cv2.absdiff(prev, small)))
-    static = _scene_gate.is_static(diff)
+    with _motion_lock:
+        prev = target_motion.get("prev")
+        target_motion["prev"] = small
+        if prev is None:
+            return False
+        diff = float(np.mean(cv2.absdiff(prev, small)))
+        static = target_gate.is_static(diff)
     if static:
         PERF.note_skipped()
     return static
@@ -1375,6 +1574,7 @@ def normalize_lighting(bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(cv2.merge((light, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
 
 
+_big_pass_lock = threading.Lock()
 _big_pass_at = 0.0
 
 
@@ -1406,7 +1606,9 @@ def detect_adaptive(bgr: np.ndarray, det_min: float) -> tuple[np.ndarray, np.nda
         return dets, kpss, bgr
 
     now = time.time()
-    light, big = power_profile.pass_plan(POWER_MODE, top, lighting_off(bgr), now, _big_pass_at)
+    with _big_pass_lock:
+        last_big = _big_pass_at
+    light, big = power_profile.pass_plan(POWER_MODE, top, lighting_off(bgr), now, last_big)
     fixed = normalize_lighting(bgr)
     dets2, kpss2 = dets, kpss
     if light:
@@ -1418,7 +1620,8 @@ def detect_adaptive(bgr: np.ndarray, det_min: float) -> tuple[np.ndarray, np.nda
 
     # Last resort: bigger detector input finds smaller / farther faces.
     if big:
-        _big_pass_at = now
+        with _big_pass_lock:
+            _big_pass_at = now
         dets3, kpss3 = face_app.detect(fixed, det_size=(512, 512))
         if dets3.shape[0]:
             PERF.note((time.perf_counter() - t0) * 1000.0)
@@ -1464,11 +1667,7 @@ if not STANDALONE and not SATELLITE:
     def kiosk_screen_cloud():
         return _CHTML(local_ui.KIOSK_HTML)
 
-    @app.get("/admin")
-    def admin_screen_cloud():
-        from native_admin_ui import ADMIN_HTML
-        return _CHTML(ADMIN_HTML, headers={"Cache-Control": "no-store"})
-
+    # GET /admin is served by native_admin.create_router (includes X-Frame-Options: SAMEORIGIN).
     from native_admin import create_router
 
     def enrollment_frame(image):
@@ -1485,10 +1684,15 @@ if not STANDALONE and not SATELLITE:
         return web_faces_payload(enrollment_frame(image), want_crop=True)
 
     def enrollment_card(image):
-        text = qr_reader.read_qr(enrollment_frame(image))
+        texts = qr_reader.read_qrs(enrollment_frame(image))
         with lock:
             people = {pid: p for pid, p in state["students"].items() if p.get("person_type") == "student"}
-        return qr_reader.match_card(text, qr_reader.build_code_index(people))
+        index = qr_reader.build_code_index(people)
+        for text in texts:
+            pid = qr_reader.match_card(text, index)
+            if pid:
+                return pid
+        return None
 
     def machine_settings_read():
         with lock:return native_settings.read(state.get('settings') or {})
@@ -1612,15 +1816,17 @@ if not STANDALONE and not SATELLITE:
         import qrcode.image.svg
         from fastapi.responses import Response
         output = io.BytesIO()
-        qrcode.make('https://bngss.online/visit', image_factory=qrcode.image.svg.SvgPathImage).save(output)
+        qrcode.make(f'{_public_origin()}/visit', image_factory=qrcode.image.svg.SvgPathImage).save(output)
         return Response(content=output.getvalue(), media_type='image/svg+xml')
 
     @app.post("/local/kiosk-api/live")
     async def cloud_live(request: Request):
         try:
             body = await request.json()
-            res = requests.post(f"{CLOUD_URL}/kiosk-api/live", headers=HEADERS, json=body, timeout=8)
-            return res.json()
+            def send_live():
+                res = requests.post(f"{CLOUD_URL}/kiosk-api/live", headers=HEADERS, json=body, timeout=8)
+                return res.json()
+            return await asyncio.to_thread(send_live)
         except Exception:  # noqa: BLE001
             return {"ok": False, "watch": False, "interval_ms": 2000}
 
@@ -1656,7 +1862,10 @@ def camera_status():
 
 
 @app.get("/camera/frame.jpg")
-def camera_frame(rotate: int = 0):
+def camera_frame(request: Request, rotate: int = 0):
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     from fastapi.responses import Response as _Resp
     data = native_camera.jpeg(rotate, 70)
     if data is None:
@@ -1665,8 +1874,11 @@ def camera_frame(rotate: int = 0):
 
 
 @app.get("/camera/stream")
-def camera_stream():
+def camera_stream(request: Request):
     """MJPEG preview of the direct camera for the scan screen."""
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     from fastapi.responses import StreamingResponse
 
     def gen():
@@ -1685,31 +1897,41 @@ async def scan(request: Request):
     ctype = (request.headers.get("content-type") or "").lower()
     body = await request.body()
     if "application/json" in ctype:
+        denied = _require_lan_auth(request)
+        if denied is not None:
+            return denied
         payload = json.loads(body or b"{}") or {}
         image = payload.get("image") or ""
         if not image and payload.get("native"):
-            from starlette.concurrency import run_in_threadpool
-            img = native_camera.latest(int(payload.get("rotate") or 0))
-            if img is None:
+            def encode_native():
+                img = native_camera.latest(int(payload.get("rotate") or 0))
+                if img is None:
+                    return None
+                ok_jpg, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                return base64.b64encode(buf).decode() if ok_jpg else ""
+            image = await asyncio.to_thread(encode_native)
+            if image is None:
                 return {"result": "no_camera", "message": "ไม่พบกล้อง กรุณาตรวจสายกล้อง"}
-            ok_jpg, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-            image = base64.b64encode(buf).decode() if ok_jpg else ""
             push_live_frame(image)
-            result = await run_in_threadpool(run_scan, image, None, False, payload.get("guide"))
+            result = await asyncio.to_thread(run_scan, image, None, False, payload.get("guide"))
             remember_scan(result)
             if result.get("result") in ("ok", "duplicate", "denied"):
                 result["snapshot_b64"] = image
             return result
         push_live_frame(image)
-        result = run_scan(image, guide=payload.get("guide"))
+        result = await asyncio.to_thread(run_scan, image, None, False, payload.get("guide"))
         remember_scan(result)
         return result
     # เส้นทางเข้ากันได้กับรุ่นเดิม: รับ JPEG ดิบ คืนใบหน้าพร้อม embedding
     t0 = time.time()
-    img = decode_image(body)
-    if img is None:
+    def process_raw():
+        img = decode_image(body)
+        if img is None:
+            return None
+        return web_faces_payload(img)
+    faces = await asyncio.to_thread(process_raw)
+    if faces is None:
         return {"faces": [], "error": "decode_failed"}
-    faces = web_faces_payload(img)
     return {"faces": faces, "faceCount": len(faces), "ms": round((time.time() - t0) * 1000, 1)}
 
 
@@ -1719,8 +1941,11 @@ class EmbedRequest(BaseModel):
 
 
 @app.post("/embed")
-def embed(req: EmbedRequest):
+def embed(req: EmbedRequest, request: Request):
     """ใช้ตอนลงทะเบียนใบหน้าบนหน้าเว็บ — คืน embedding 512 มิติ + รูปครอป."""
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     t0 = time.time()
     raw = (req.image or "").split(",", 1)[-1]
     try:
@@ -1734,12 +1959,15 @@ def embed(req: EmbedRequest):
 
 
 @app.post("/test/scan")
-def test_scan(req: ScanRequest):
+def test_scan(req: ScanRequest, request: Request):
     """Recognise a face and drive the door, but never record attendance.
 
     Used by the backend "test scan + door" screen so staff can verify the
     micro:bit reacts to a successful match without polluting the history.
     """
+    denied = _require_lan_auth(request)
+    if denied is not None:
+        return denied
     return run_scan(req.image, dry_run=True)
 
 
@@ -1748,19 +1976,20 @@ _qr_guard = qr_reader.RepeatGuard(hold_s=6.0)
 
 def scan_card_qr(arr: np.ndarray, direction: str | None, dry_run: bool, delay: int) -> dict | None:
     """Record attendance from the QR on a student card; None when no card QR."""
-    text = qr_reader.read_qr(arr)
-    if not text:
+    texts = qr_reader.read_qrs(arr)
+    if not texts:
         return None
     with lock:
         people = dict(state["students"])
-    person_id = qr_reader.match_card(text, qr_reader.build_code_index(people))
+    index = qr_reader.build_code_index(people)
+    person_id = None
+    for text in texts:
+        person_id = qr_reader.match_card(text, index)
+        if person_id:
+            break
     if not person_id:
-        return {
-            "result": "denied",
-            "message": "QR นี้ไม่ใช่บัตรนักเรียนของโรงเรียน",
-            "speak": "ไม่พบข้อมูลบัตรนี้",
-            "next_delay_seconds": 2,
-        }
+        # Ignore foreign QRs (LINE/URLs/etc.) silently so face scanning continues uninterrupted.
+        return None
     if not _qr_guard.allow(person_id):
         return {"result": "no_face", "message": ""}
     name = (people.get(person_id) or {}).get("full_name") or "ผู้ใช้งาน"
@@ -1775,14 +2004,17 @@ def scan_card_qr(arr: np.ndarray, direction: str | None, dry_run: bool, delay: i
         payload["snapshot"] = base64.b64encode(photo).decode()
     with lock:
         settings = dict(state["settings"])
-    return submit_attendance_fast(payload, settings, delay)
+    result = submit_attendance_fast(payload, settings, delay)
+    if result.get("result") in ("ok", "duplicate"):
+        reset_failed_scans()
+    return result
 
 
-def run_scan(image: str, direction: str | None = None, dry_run: bool = False, guide=None):
-    return completed_result(_run_scan(image, direction, dry_run, guide))
+def run_scan(image: str, direction: str | None = None, dry_run: bool = False, guide=None, motion: dict[str, Any] | None = None, scene_gate=None):
+    return completed_result(_run_scan(image, direction, dry_run, guide, motion, scene_gate))
 
 
-def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, guide=None):
+def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, guide=None, motion: dict[str, Any] | None = None, scene_gate=None):
     raw = image.split(",", 1)[-1]
     arr = cv2.imdecode(np.frombuffer(base64.b64decode(raw), np.uint8), cv2.IMREAD_COLOR)
     with lock:
@@ -1803,11 +2035,14 @@ def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, g
     det_min = float(settings.get("detector_min_score") or 0.5)
     min_coverage = float(settings.get("min_face_coverage") or 0.0)
 
-    if scene_is_static(arr):
+    target_motion = _motion if motion is None else motion
+    if scene_is_static(arr, motion=target_motion, scene_gate=scene_gate):
+        with _motion_lock:
+            visual_cached = target_motion.get("visual")
         return {
             "result": "no_face",
             "message": "",
-            "face_detection": _motion.get("visual"),
+            "face_detection": visual_cached,
         }
 
     # Student-card QR fallback for faces that are hard to recognise.
@@ -1824,7 +2059,8 @@ def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, g
     dets, kpss, arr = detect_adaptive(arr, det_min)
     strong = [i for i in range(dets.shape[0]) if float(dets[i, 4]) >= det_min]
     if not strong:
-        _motion["visual"] = None
+        with _motion_lock:
+            target_motion["visual"] = None
         return {"result": "no_face", "message": ""}
 
     frame_h, frame_w = float(arr.shape[0]), float(arr.shape[1])
@@ -1850,7 +2086,8 @@ def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, g
     # Filter before embedding so outside faces are never recognised or recorded.
     present = [i for i in big if face_inside(dets[i, :4], frame_w, frame_h, guide)]
     if not present:
-        _motion["visual"] = None
+        with _motion_lock:
+            target_motion["visual"] = None
         return {
             "result": "no_face",
             "message": "กรุณาจัดใบหน้าให้อยู่ในกรอบ",
@@ -1862,7 +2099,8 @@ def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, g
     # student takes seconds even when the next in line is already in view.
     idx = max(present, key=lambda i: areas[i])
     visual = detection_payload(dets, kpss, idx, frame_w, frame_h)
-    _motion["visual"] = visual
+    with _motion_lock:
+        target_motion["visual"] = visual
     face = Face(
         bbox=dets[idx, :4],
         kps=kpss[idx],
@@ -2018,6 +2256,7 @@ def _run_scan(image: str, direction: str | None = None, dry_run: bool = False, g
     # Learn only clear, enrollment-anchored student matches; never unknowns,
     # visitors, test scans, QR images, or ambiguous twins. No raw scan copies.
     if result.get('result') in ('ok', 'duplicate'):
+        reset_failed_scans()
         x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox]
         crop = arr[y1:y2, x1:x2]
         sharpness = laplacian_sharpness(crop) if crop.size else 0
@@ -2116,6 +2355,8 @@ if __name__ == "__main__":
     clock.sync_now()
     clock.start()
     load_cache()
+    run_disk_maintenance()
+    threading.Thread(target=disk_guard_loop, daemon=True).start()
     door.start()
     threading.Thread(target=sync_loop, daemon=True).start()
     threading.Thread(target=outbox_loop, daemon=True).start()
@@ -2175,9 +2416,9 @@ if __name__ == "__main__":
                 "--use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required "
                 "--disable-background-timer-throttling --disable-renderer-backgrounding",
             )
-            server = threading.Thread(
-                target=lambda: uvicorn.run(app, host=host, port=PORT), daemon=True
-            )
+            uv_config = uvicorn.Config(app, host=host, port=PORT)
+            uv_server = uvicorn.Server(uv_config)
+            server = threading.Thread(target=uv_server.run, daemon=True)
             server.start()
             for _ in range(60):  # wait until the scan page answers
                 try:
@@ -2199,7 +2440,17 @@ if __name__ == "__main__":
                 fullscreen=True, frameless=True, background_color="#000000", js_api=KioskWindowApi(),
             )
             webview.start(private_mode=False, storage_path=os.path.join(CACHE_DIR, "window"))
-            os._exit(0)  # window closed → stop the program
+            uv_server.should_exit = True
+            server.join(timeout=5)
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    if stream:
+                        stream.flush()
+                except Exception:  # noqa: BLE001
+                    pass
+            if server.is_alive():
+                os._exit(0)
+            raise SystemExit(0)
         except Exception as exc:  # noqa: BLE001
             print(f"[agent] native window unavailable, using browser: {exc}")
             threading.Thread(target=open_kiosk_browser, daemon=True).start()

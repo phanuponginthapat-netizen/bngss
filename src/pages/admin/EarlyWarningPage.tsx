@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { AlertTriangle, RefreshCw, Send, ShieldAlert, Activity, Loader2, Search, Bell } from "lucide-react";
 import { calculateRisk, getAtRiskStudents, riskBadgeClass, riskLabel, type RiskResult, type RiskLevel } from "@/lib/earlyWarning";
+import { todayBangkok } from "@/lib/dateBE";
 
 type AtRiskRow = RiskResult & {
   // enriched from DB join for display stability
@@ -172,7 +173,7 @@ export default function EarlyWarningPage() {
           reference_type: "early_warning",
           url: "/dashboard/admin/early-warning",
           fields,
-          dedup_key: `early-warning-${row.studentId}-${new Date().toISOString().slice(0,10)}`,
+          dedup_key: `early-warning-${row.studentId}-${todayBangkok()}`,
         },
       });
       if (error) throw error;

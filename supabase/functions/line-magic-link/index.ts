@@ -5,6 +5,7 @@ import { ensureParentAccount } from "../_shared/parentAccount.ts";
 
 import { corsHeaders } from "../_shared/cors.ts";
 import { authorizeCaller } from "../_shared/callerAuth.ts";
+import { getPublicOrigin } from "../_shared/appConfig.ts";
 
 async function getSetting(sb: any, key: string): Promise<string> {
   const { data } = await sb.from("school_settings").select("setting_value").eq("setting_key", key).maybeSingle();
@@ -16,8 +17,13 @@ async function linePush(token: string, to: string, messages: any[]) {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ to, messages }),
+    signal: AbortSignal.timeout(10_000),
   });
-  if (!r.ok) console.error("LINE push failed", r.status, await r.text());
+  if (!r.ok) {
+    const body = await r.text().catch(() => "");
+    console.error("LINE push failed", r.status, body.slice(0, 300));
+    throw new Error(`LINE push failed (${r.status})`);
+  }
 }
 
 function buildWelcomeFlex(opts: {
@@ -119,11 +125,10 @@ Deno.serve(async (req) => {
       });
     }
 
-    // site_url สำหรับสร้างลิงก์ — fallback ใช้ project domain
+    // Prefer canonical public origin so legacy site_url never redirects LINE links.
     const siteUrl = (
+      (await getPublicOrigin().catch(() => "")) ||
       (await getSetting(sb, "site_url")) ||
-      Deno.env.get("PUBLIC_ORIGIN") ||
-      Deno.env.get("APP_URL") ||
       ""
     ).replace(/\/+$/, "");
     if (!siteUrl) {
@@ -172,7 +177,8 @@ Deno.serve(async (req) => {
           // LINE registration via student_id is always the parent → parent's own account, never the student's.
           const ensured = await ensureParentAccount(sb, s);
           if (!("error" in ensured)) {
-            await sb.from("profiles").update({ line_user_id }).eq("id", ensured.parentUserId).is("line_user_id", null);
+            const { error: profErr } = await sb.from("profiles").update({ line_user_id }).eq("id", ensured.parentUserId).is("line_user_id", null);
+            if (profErr) console.error("[line-magic-link] profiles update error:", profErr.message);
             const { data: u } = await sb.auth.admin.getUserById(ensured.parentUserId);
             userEmail = u.user?.email || null;
           } else console.error("[line-magic-link] parent account", ensured.error);

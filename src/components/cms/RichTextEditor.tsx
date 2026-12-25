@@ -59,12 +59,12 @@ const RichTextEditor = ({ content, onChange }: RichTextEditorProps) => {
     ],
     content,
     onUpdate: ({ editor }) => {
-      onChange(editor.getHTML());
+      if (!editor.isDestroyed && editor.schema) onChange(editor.getHTML());
     },
   });
 
   useEffect(() => {
-    if (editor && content !== editor.getHTML()) {
+    if (editor && !editor.isDestroyed && editor.schema && content !== editor.getHTML()) {
       editor.commands.setContent(content);
     }
   }, [content]);

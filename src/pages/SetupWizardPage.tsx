@@ -217,39 +217,11 @@ export default function SetupWizardPage() {
     const f = file ?? restoreFile;
     if (!f) { toast.error("เลือกไฟล์ .zip ก่อน"); return false; }
     setRestoring(true);
-    setR("restore", { status: "checking", message: `กำลังกู้คืน ${f.name}...` });
+    setRestoreSummary(null);
     try {
-      const form = new FormData();
-      form.append("file", f);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("ต้อง login เป็น admin/director ก่อนกู้คืน");
-      const url = `${envUrl}/functions/v1/system-restore${restoreTruncate ? "?truncate=1" : ""}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, apikey: envKey ?? "" },
-        body: form,
-      });
-      if (res.status === 402 || res.status === 404) {
-        const txt = String(await res.clone().text()).toLowerCase();
-        if (txt.includes("max number") || txt.includes("not found") || txt.includes("function")) {
-          setR("restore", { status: "fail", message: "ฟังก์ชันกู้คืนถูกปิดชั่วคราว (เกินโควตา) — ใช้วิธี manual SQL restore แทน", detail: "ลบฟังก์ชันเกมส์/สำรองออกเพื่อลดโควตาแล้ว ลองใหม่หรือติดต่อแอดมิน" });
-          toast.error("กู้คืนไม่พร้อมใช้งานชั่วคราว");
-          return false;
-        }
-      }
-      const json = await res.json();
-      setRestoreSummary(json);
-      if (!res.ok || !json.success) {
-        setR("restore", { status: "fail", message: `กู้คืนไม่สมบูรณ์: ${json.error ?? `${json.errors?.length ?? 0} errors`}`, detail: `insert ${json.rows_inserted ?? 0} rows` });
-        toast.error("กู้คืนมีข้อผิดพลาด — ดูรายละเอียดด้านล่าง");
-        return false;
-      }
-      setR("restore", { status: "ok", message: `กู้คืนสำเร็จ ${json.tables_processed} ตาราง / ${json.rows_inserted} แถว` });
-      toast.success("กู้คืนข้อมูลเรียบร้อย 🎉");
-      return true;
-    } catch (e: any) {
-      setR("restore", { status: "fail", message: "กู้คืนล้มเหลว", detail: e.message });
-      toast.error(saveErrorMessage(e));
+      const msg = "Endpoint กู้คืนเดิม (system-restore) ถูกปิดใช้งานในโหมด Cloud-only — ข้อมูลเดิมยังอยู่ครบถ้วน กรุณาใช้เครื่องมือจัดการของ Cloud หรือข้ามขั้นตอนนี้";
+      setR("restore", { status: "fail", message: "ฟังก์ชันกู้คืนเดิมถูกปิดใช้งานในโหมด Cloud-only", detail: msg });
+      toast.info(msg);
       return false;
     } finally {
       setRestoring(false);
@@ -515,9 +487,9 @@ VITE_SUPABASE_PROJECT_ID=${envPid ?? "<project-ref>"}`;
                     </Button>
                   )}
                   {health?.missingTables?.length > 0 && (
-                    <a href="/docs/SUPABASE-GUIDE.md" target="_blank" rel="noopener">
-                      <Button size="sm" variant="secondary"><ExternalLink className="h-3 w-3 mr-1" />วิธีรัน migrations</Button>
-                    </a>
+                    <span className="inline-flex items-center text-xs text-muted-foreground">
+                      วิธีรัน migrations: <code className="ml-1">docs/SUPABASE-GUIDE.md</code>
+                    </span>
                   )}
                 </div>
               </div>
@@ -668,9 +640,7 @@ VITE_SUPABASE_PROJECT_ID=${envPid ?? "<project-ref>"}`;
                     </CardHeader>
                     <CardContent className="text-sm space-y-2">
                       <p>Push repo ไป GitHub → Import ที่ Vercel → ตั้ง env 3 ตัว</p>
-                      <a href="/docs/DEPLOY-VERCEL.md" target="_blank" rel="noopener">
-                        <Button size="sm" variant="outline"><ExternalLink className="h-3 w-3 mr-1" />คู่มือละเอียด</Button>
-                      </a>
+                      <p className="text-xs text-muted-foreground">คู่มือละเอียด: <code>docs/DEPLOY-VERCEL.md</code></p>
                     </CardContent>
                   </Card>
                 </div>
@@ -678,7 +648,7 @@ VITE_SUPABASE_PROJECT_ID=${envPid ?? "<project-ref>"}`;
                   <AlertTitle>🎉 พร้อมใช้งาน!</AlertTitle>
                   <AlertDescription className="text-sm">
                     ผ่าน {okCount}/{STEPS.length - 1} ขั้น — งาน admin ประจำวัน ดูที่{" "}
-                    <a href="/docs/ADMIN-PLAYBOOK.md" className="underline">ADMIN-PLAYBOOK</a>
+                    <code>docs/ADMIN-PLAYBOOK.md</code>
                   </AlertDescription>
                 </Alert>
               </div>
@@ -698,7 +668,7 @@ VITE_SUPABASE_PROJECT_ID=${envPid ?? "<project-ref>"}`;
         <div className="text-center text-xs text-muted-foreground">
           <Link to="/" className="hover:underline">← กลับหน้าหลัก</Link>
           {" · "}
-          <a href="/docs/README.md" target="_blank" rel="noopener" className="hover:underline">คู่มือทั้งหมด</a>
+          <span>คู่มือทั้งหมด: <code>docs/README.md</code></span>
         </div>
       </div>
     </div>

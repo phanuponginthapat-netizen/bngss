@@ -41,7 +41,7 @@ CMS_ANON_KEY="${CMS_ANON_KEY:-sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6}"
 # ── Backend guard — ต้องเป็น backend ของโรงเรียนเท่านั้น ห้าม Lovable Cloud ──
 CANONICAL_BACKEND="https://xgochomleomzyasmtjjm.supabase.co"
 case "$CMS_BASE" in
-  *lovableproject.com*|*lovable.dev*|*dlkyxvhnnffblerwedjz*)
+  *lovableproject.com*|*lovable.dev*|*dlkyxvhnnffblerwedjz*|*gwmszzoqqxmejefhayqf*)
     echo "⚠  CMS_BASE ชี้ไป Lovable Cloud ($CMS_BASE) — บังคับกลับเป็น backend โรงเรียน"
     CMS_BASE="$CANONICAL_BACKEND"
     CMS_ANON_KEY="sb_publishable_rXi_xrbXrVQ486SRWh1T9w_otjiw-y6"
@@ -91,14 +91,14 @@ elif ! command -v python3 >/dev/null 2>&1; then
 else
   export CFG_JSON_RAW="$CFG_JSON"
   EVAL_OUT=$(CFG_JSON_RAW="$CFG_JSON" KIOSK_MODE_SET="$KIOSK_MODE_SET" KIOSK_URL_SET="$KIOSK_URL_SET" python3 <<'PYEOF' 2>&1
-import json,os,sys
+import json,os,shlex,sys
 raw={}
 try: raw=json.loads(os.environ.get("CFG_JSON_RAW",""))
 except Exception as e: sys.stderr.write(f"parse err: {e}\n"); sys.exit(0)
 d=raw.get('kiosk_config') or {}
 def emit(k,v):
     if v is None or v=='': return
-    print(f'export {k}={json.dumps(str(v))}')
+    print(f'export {k}={shlex.quote(str(v))}')
 emit('KIOSK_LOGO_URL', raw.get('school_logo') or raw.get('app_favicon_url'))
 emit('KIOSK_SCHOOL_NAME', raw.get('school_name') or raw.get('app_name'))
 emit('KIOSK_THEME_COLOR', raw.get('theme_color') or raw.get('primary_color'))
@@ -116,15 +116,15 @@ if d:
         if not os.environ.get(k_env): emit(k_env,d.get(k_cfg))
     if not os.environ.get('KIOSK_URL_SET'): emit('KIOSK_URL',d.get('kioskUrl'))
     if d.get('enableDailyReboot') is False and not os.environ.get('KIOSK_DAILY_REBOOT'):
-        print('export KIOSK_DAILY_REBOOT=""')
+        print("export KIOSK_DAILY_REBOOT=''")
     sys.stderr.write(f'# CMS: mode={d.get("mode")} powerOn={d.get("powerOn")} powerOff={d.get("powerOff")} reboot={d.get("rebootTime")}\n')
 PYEOF
 )
   # แสดง export ที่จะรัน (debug)
   echo "► CMS config → env:"
   echo "$EVAL_OUT" | sed -n 's/^export /   /p'
-  # eval เฉพาะบรรทัด export
-  eval "$(echo "$EVAL_OUT" | grep -E '^export ' || true)"
+  # eval เฉพาะบรรทัด export ที่ขึ้นต้นด้วยชื่อตัวแปรที่อนุญาตเท่านั้น (ค่าถูก shlex.quote แล้ว)
+  eval "$(echo "$EVAL_OUT" | grep -E '^export [A-Z0-9_]+=' || true)"
   echo "► โหลด kiosk_config จาก CMS แล้ว"
 fi
 # ------------------------------------------------------------
@@ -154,7 +154,7 @@ if [[ "$KIOSK_MODE" == "student" ]]; then
 else
   KIOSK_MODE="door"
   KIOSK_URL="${KIOSK_URL:-https://bngss.lovable.app/kiosk}"
-  KIOSK_DAILY_REBOOT="${KIOSK_DAILY_REBOOT:-03:00}"
+  KIOSK_DAILY_REBOOT="${KIOSK_DAILY_REBOOT-03:00}"
   KIOSK_IDLE_LOGOUT_MIN="${KIOSK_IDLE_LOGOUT_MIN:-0}"
   KIOSK_IDLE_SHUTDOWN_MIN="${KIOSK_IDLE_SHUTDOWN_MIN:-0}"
   KIOSK_POWER_ON="${KIOSK_POWER_ON:-06:30}"
@@ -236,9 +236,59 @@ echo "======================================================================"
 log()  { echo "[$(date +%H:%M:%S)] $*"; }
 die()  { echo "❌  $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+valid_hhmm() { [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; }
+im_safe_text() {
+  local t="${1:-}"
+  t="${t//%/%%}"
+  case "$t" in
+    @*) t=" $t" ;;
+  esac
+  printf '%s' "$t"
+}
+set_grub_kv() {
+  local key="$1" val="$2"
+  python3 - "$key" "$val" /etc/default/grub <<'PYEOF'
+import sys
+key, val, path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, encoding="utf-8") as fh:
+    lines = fh.readlines()
+target = f'{key}="{val}"\n'
+found = False
+out = []
+for line in lines:
+    if line.startswith(key + "="):
+        if not found:
+            out.append(target)
+            found = True
+    else:
+        out.append(line)
+if not found:
+    out.append(target)
+with open(path, "w", encoding="utf-8") as fh:
+    fh.writelines(out)
+PYEOF
+}
 backup_once() {
   local f="$1"
   [[ -f "$f" && ! -f "$f.kiosk.bak" ]] && cp -a "$f" "$f.kiosk.bak" || true
+}
+setup_disk_guard() {
+  install -d -m 755 /etc/systemd/journald.conf.d /etc/cron.daily
+  cat >/etc/systemd/journald.conf.d/99-kiosk-size.conf <<'JEOF'
+[Journal]
+SystemMaxUse=100M
+MaxRetentionSec=7day
+JEOF
+  systemctl restart systemd-journald 2>/dev/null || true
+  apt-get clean >/dev/null 2>&1 || true
+  cat >/etc/cron.daily/kiosk-disk-clean <<'CEOF'
+#!/usr/bin/env bash
+journalctl --vacuum-size=100M --vacuum-time=7d >/dev/null 2>&1 || true
+apt-get clean >/dev/null 2>&1 || true
+find /tmp -xdev -mindepth 1 -mtime +7 -delete >/dev/null 2>&1 || true
+find /home -maxdepth 4 -name '.update-stage' -type d -mmin +120 -exec rm -rf {} + >/dev/null 2>&1 || true
+CEOF
+  chmod 0755 /etc/cron.daily/kiosk-disk-clean
 }
 
 [[ $EUID -eq 0 ]] || die "ต้องรันด้วย sudo:  sudo ./setup-mxlinux-kiosk.sh"
@@ -322,6 +372,21 @@ if [[ "$KIOSK_MODE" == "door" ]]; then
   usermod -aG video,audio "$KIOSK_USER" 2>/dev/null || true
 
   FG_CLOUD_URL="${FACEGATE_CLOUD_URL:-$KIOSK_ORIGIN}"
+  FG_CLOUD_URL="${FG_CLOUD_URL%/}"
+  case "$FG_CLOUD_URL" in
+    *lovableproject.com*|*lovable.dev*|*dlkyxvhnnffblerwedjz*|*gwmszzoqqxmejefhayqf*)
+      FG_CLOUD_URL="$CANONICAL_BACKEND/functions/v1"
+      FG_SITE_URL="$KIOSK_ORIGIN"
+      ;;
+    */functions/v1|*.supabase.co)
+      FG_CLOUD_URL="${FG_CLOUD_URL%/functions/v1}/functions/v1"
+      FG_SITE_URL="${FACEGATE_SITE_URL:-$KIOSK_ORIGIN}"
+      ;;
+    *)
+      FG_SITE_URL="${FACEGATE_SITE_URL:-$FG_CLOUD_URL}"
+      ;;
+  esac
+  FG_SITE_URL="${FG_SITE_URL%/}"
   FG_KEY="${FACEGATE_DEVICE_KEY:-}"
   if [[ -z "$FG_KEY" ]] && [[ -r /dev/tty ]]; then
     printf "ใส่รหัสเครื่อง (Device Key) จากหน้าหลังบ้าน FaceGate (Enter = ข้าม): " >/dev/tty
@@ -330,22 +395,50 @@ if [[ "$KIOSK_MODE" == "door" ]]; then
 
   log "▶  [3/6] ติดตั้งโปรแกรม FaceGate ให้ผู้ใช้ $KIOSK_USER ..."
   FG_TMP=$(mktemp -d)
-  curl -fsSL "$FG_CLOUD_URL/downloads/facegate-agent-installer.zip" -o "$FG_TMP/fg.zip" \
-    || die "ดาวน์โหลดโปรแกรม FaceGate ไม่ได้ ($FG_CLOUD_URL)"
+  trap 'rm -rf "${FG_TMP:-}"' EXIT
+  FG_ZIP_URL=""
+  FG_ZIP_SHA=""
+  FG_MANIFEST=$(curl -fsSL --max-time 10 -H "apikey: $CMS_ANON_KEY" -H "Authorization: Bearer $CMS_ANON_KEY" \
+    "$CMS_BASE/storage/v1/object/app-downloads/facegate-version.json" 2>/dev/null || true)
+  if [[ -n "$FG_MANIFEST" ]]; then
+    read -r FG_ZIP_URL FG_ZIP_SHA < <(FG_MANIFEST="$FG_MANIFEST" python3 - <<'PYEOF' 2>/dev/null || true
+import json, os
+m = json.loads(os.environ.get("FG_MANIFEST", "{}"))
+url = str(m.get("url") or "").strip()
+sha = str(m.get("sha256") or "").strip().lower()
+if url.startswith("https://") and "/storage/v1/object/public/" in url:
+    print(f"{url} {sha}")
+PYEOF
+    ) || true
+  fi
+  if [[ -n "$FG_ZIP_URL" ]] && curl -fsSL --max-time 60 "$FG_ZIP_URL" -o "$FG_TMP/fg.zip" 2>/dev/null; then
+    if [[ -n "$FG_ZIP_SHA" ]] && command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL_SHA=$(sha256sum "$FG_TMP/fg.zip" | awk '{print tolower($1)}')
+      if [[ "$ACTUAL_SHA" != "$FG_ZIP_SHA" ]]; then
+        log "⚠  FaceGate manifest checksum mismatch — ใช้ไฟล์ติดตั้งหลักจากเว็บแทน"
+        rm -f "$FG_TMP/fg.zip"
+      fi
+    fi
+  fi
+  if [[ ! -s "$FG_TMP/fg.zip" ]]; then
+    curl -fsSL "${FG_SITE_URL}/downloads/facegate-agent-installer.zip" -o "$FG_TMP/fg.zip" \
+      || die "ดาวน์โหลดโปรแกรม FaceGate ไม่ได้ ($FG_SITE_URL)"
+  fi
   unzip -q -o "$FG_TMP/fg.zip" -d "$FG_TMP"
   FG_SRC="$(dirname "$(find "$FG_TMP" -name install.sh -path '*facegate*' | head -1)")"
   [[ -f "$FG_SRC/agent.py" ]] || die "ไฟล์โปรแกรม FaceGate ไม่ครบ"
   chown -R "$KIOSK_USER": "$FG_TMP"
   # ติดตั้งในชื่อผู้ใช้ kiosk (ไม่ใช่ root) — sudo ภายในถูกข้ามเพราะติดตั้ง package ไว้แล้ว
   sudo -u "$KIOSK_USER" -H env HOME="$USER_HOME" FACEGATE_NATIVE=1 \
-    FACEGATE_CLOUD_URL="$FG_CLOUD_URL" FACEGATE_DEVICE_KEY="$FG_KEY" \
+    FACEGATE_CLOUD_URL="$FG_CLOUD_URL" FACEGATE_SITE_URL="$FG_SITE_URL" FACEGATE_DEVICE_KEY="$FG_KEY" \
     FACEGATE_CAMERA_INDEX="${FACEGATE_CAMERA_INDEX:-0}" \
     bash "$FG_SRC/install.sh" </dev/null || die "ติดตั้ง FaceGate ไม่สำเร็จ — ดู $LOG_FILE"
   rm -rf "$FG_TMP"
+  trap - EXIT
 
   log "▶  [4/6] เข้าหน้าจออัตโนมัติ + ปิดการพักจอ..."
   install -d -m 755 /etc/lightdm/lightdm.conf.d
-  FG_SESSION=$(ls /usr/share/xsessions 2>/dev/null | grep -m1 -E '^(xfce|lxqt|openbox|LXDE)' | sed 's/\.desktop$//')
+  FG_SESSION=$(ls /usr/share/xsessions 2>/dev/null | grep -m1 -E '^(xfce|lxqt|openbox|LXDE)' | sed 's/\.desktop$//' || true)
   cat >/etc/lightdm/lightdm.conf.d/60-kiosk-autologin.conf <<EOF
 [Seat:*]
 autologin-user=$KIOSK_USER
@@ -373,16 +466,24 @@ X-GNOME-Autostart-enabled=true
 EOF
   chown -R "$KIOSK_USER": "$USER_HOME/.config"
 
-  REBOOT_AT="${KIOSK_DAILY_REBOOT:-03:00}"
-  log "▶  [5/6] รีบูตอัตโนมัติทุกวันเวลา $REBOOT_AT ..."
-  cat >/etc/systemd/system/kiosk-daily-reboot.service <<EOF
+  REBOOT_AT="${KIOSK_DAILY_REBOOT-03:00}"
+  if [[ -z "$REBOOT_AT" ]]; then
+    log "▶  [5/6] ปิดการรีบูตอัตโนมัติรายวัน (ตามค่า KIOSK_DAILY_REBOOT)"
+    systemctl disable --now kiosk-daily-reboot.timer >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/kiosk-daily-reboot.timer /etc/systemd/system/kiosk-daily-reboot.service
+  elif ! valid_hhmm "$REBOOT_AT"; then
+    log "⚠  [5/6] รูปแบบเวลารีบูต '$REBOOT_AT' ไม่ถูกต้อง (ต้องเป็น HH:MM) — ข้ามการตั้งเวลา"
+    systemctl disable --now kiosk-daily-reboot.timer >/dev/null 2>&1 || true
+  else
+    log "▶  [5/6] รีบูตอัตโนมัติทุกวันเวลา $REBOOT_AT ..."
+    cat >/etc/systemd/system/kiosk-daily-reboot.service <<EOF
 [Unit]
 Description=Kiosk Daily Reboot
 [Service]
 Type=oneshot
 ExecStart=/sbin/reboot
 EOF
-  cat >/etc/systemd/system/kiosk-daily-reboot.timer <<EOF
+    cat >/etc/systemd/system/kiosk-daily-reboot.timer <<EOF
 [Unit]
 Description=Kiosk Daily Reboot Timer
 [Timer]
@@ -390,12 +491,14 @@ OnCalendar=*-*-* ${REBOOT_AT%%:*}:${REBOOT_AT##*:}:00
 [Install]
 WantedBy=timers.target
 EOF
-  systemctl daemon-reload || true
-  systemctl enable kiosk-daily-reboot.timer >/dev/null 2>&1 || true
+    systemctl daemon-reload || true
+    systemctl enable --now kiosk-daily-reboot.timer >/dev/null 2>&1 || true
+  fi
   # ปิดโหมดเบราว์เซอร์เดิม (ถ้าเคยติดตั้ง) เพื่อไม่ให้เปิดซ้อนกัน
   rm -f "$USER_HOME/.config/autostart/kiosk.desktop" "$USER_HOME/.config/autostart/kiosk-chromium.desktop" 2>/dev/null || true
   systemctl disable --now kiosk-wake.service >/dev/null 2>&1 || true
 
+  setup_disk_guard
   log "▶  [6/6] เสร็จแล้ว — รีบูตเครื่อง 1 ครั้ง แล้วหน้าสแกน FaceGate จะเปิดเองเต็มจอ"
   log "   กล้อง: $(ls /dev/video* 2>/dev/null | tr '\n' ' ' || echo 'ยังไม่พบ — เสียบเว็บแคม USB')"
   exit 0
@@ -565,9 +668,13 @@ class H(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if self.headers.get("Host") != "127.0.0.1:9998" or (origin is not None and origin not in ("https://bngss.online", "https://www.bngss.online", "https://bngss.lovable.app")):
             return self._ok(403)
-        if origin is not None and self.headers.get("Content-Type") != "application/json":
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if origin is not None and ctype != "application/json":
             return self._ok(403)
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._ok(400)
         if length < 0 or length > 8192: return self._ok(413)
         body = self.rfile.read(length) if length else b""
         try: data = json.loads(body or b"{}")
@@ -621,11 +728,15 @@ EOF
 
 # ---------------- 3.6) Sudoers — ให้ user สั่ง shutdown/reboot ได้ ----------------
 log "▶  [3.6/10] Sudoers NOPASSWD สำหรับ shutdown/reboot..."
-cat >/etc/sudoers.d/kiosk-power <<EOF
+cat >/etc/sudoers.d/kiosk-power.tmp <<EOF
 $KIOSK_USER ALL=(ALL) NOPASSWD: /sbin/shutdown, /sbin/reboot, /sbin/poweroff, /usr/sbin/rtcwake, /bin/systemctl suspend, /bin/systemctl hibernate
 $KIOSK_USER ALL=(ALL) NOPASSWD: /sbin/alsa, /usr/sbin/alsa, /sbin/modprobe, /usr/sbin/modprobe, /usr/bin/alsactl, /sbin/alsactl
 EOF
-chmod 440 /etc/sudoers.d/kiosk-power
+chmod 440 /etc/sudoers.d/kiosk-power.tmp
+if have visudo; then
+  visudo -cf /etc/sudoers.d/kiosk-power.tmp || { rm -f /etc/sudoers.d/kiosk-power.tmp; die "ไฟล์ sudoers ไม่ถูกต้อง"; }
+fi
+mv -f /etc/sudoers.d/kiosk-power.tmp /etc/sudoers.d/kiosk-power
 
 # ---------------- 3.7) Full Power mode — ปิด suspend/hibernate + CPU performance ----------------
 log "▶  [3.7/10] Full power mode (no sleep, CPU performance)..."
@@ -870,7 +981,7 @@ CMS_LOGO_URL=$(extract_json school_logo)
 [[ -z "$CMS_LOGO_URL" ]] && CMS_LOGO_URL=$(extract_json app_favicon_url)
 CMS_COLOR=$(extract_json theme_color)
 [[ -z "$CMS_COLOR" ]] && CMS_COLOR=$(extract_json primary_color)
-[[ -z "$CMS_COLOR" ]] && CMS_COLOR="#2563EB"
+[[ "$CMS_COLOR" =~ ^#[0-9A-Fa-f]{6}$ ]] || CMS_COLOR="#2563EB"
 
 log "   CMS:   $CMS_SUPABASE_URL/functions/v1/ext-config ($(echo -n "$CMS_JSON" | wc -c) bytes)"
 log "   ชื่อ: $CMS_NAME"
@@ -894,6 +1005,26 @@ apt-get install -y --no-install-recommends plymouth plymouth-themes plymouth-lab
 
 THEME_DIR=/usr/share/plymouth/themes/smartschool
 install -d -m 755 "$THEME_DIR"
+
+# ต้องติดตั้งฟอนต์ไทยก่อน render โลโก้/ข้อความ — ไม่งั้นจะได้ tofu (□□□)
+apt-get install -y --no-install-recommends fonts-thai-tlwg fonts-noto fonts-noto-core 2>/dev/null || \
+  apt-get install -y --no-install-recommends fonts-thai-tlwg 2>/dev/null || true
+fc-cache -f 2>/dev/null || true
+
+# หา path ของฟอนต์ไทยจริง ๆ ผ่าน fontconfig (แม่นกว่าใช้ family name กับ ImageMagick)
+THAI_FONT_FILE=""
+if have fc-match; then
+  for q in "Noto Sans Thai:style=Bold" "Loma:style=Bold" "Norasi:style=Bold" "TlwgTypist:style=Bold" \
+           "Noto Sans Thai" "Loma" "Norasi" "TlwgTypist" "Waree" "Umpush"; do
+    f=$(fc-match -f '%{file}\n' "$q" 2>/dev/null || true)
+    if [[ -n "$f" && -f "$f" ]] && (fc-match -f '%{family}\n' "$q" 2>/dev/null | grep -qiE 'thai|loma|norasi|tlwg|waree|umpush|noto'); then
+      THAI_FONT_FILE="$f"; break
+    fi
+  done
+fi
+[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/tlwg/*.ttf 2>/dev/null | head -1)"
+[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/noto/NotoSansThai*.ttf 2>/dev/null | head -1)"
+log "   ▶ ฟอนต์ไทยที่ใช้ render Plymouth: ${THAI_FONT_FILE:-<not found>}"
 
 # ดาวน์โหลดโลโก้ (ถ้ามี) — แปลงเป็น PNG จริงเสมอ เพราะ Plymouth อ่าน WebP/SVG/JPG บางแบบไม่ได้
 LOGO_PATH="$THEME_DIR/logo.png"
@@ -926,38 +1057,22 @@ done
 # ถ้าไม่มีโลโก้/แปลงไม่ได้ → สร้างโลโก้ตัวอักษรที่ Plymouth โหลดได้แน่นอน
 if [[ ! -s "$LOGO_PATH" ]] && have convert; then
   log "   ⚠ ใช้โลโก้ตัวอักษรแทน (ดาวน์โหลด/แปลงโลโก้ CMS ไม่สำเร็จ)"
-  convert -size 320x320 xc:none -gravity center -fill white -pointsize 96 -font DejaVu-Sans-Bold \
-    -annotate 0 "$(printf '%s' "$CMS_NAME" | cut -c1-2)" PNG32:"$LOGO_PATH" 2>/dev/null || true
+  _initials="$(im_safe_text "$(printf '%s' "$CMS_NAME" | cut -c1-2)")"
+  convert -size 320x320 xc:none -gravity center -fill white -pointsize 96 -font "${THAI_FONT_FILE:-DejaVu-Sans-Bold}" \
+    -annotate 0 "$_initials" PNG32:"$LOGO_PATH" 2>/dev/null || true
 fi
 # fallback สุดท้าย: PNG 1x1 โปร่งใส เพื่อไม่ให้ Plymouth script crash จาก logo.png ที่หาย
 if [[ ! -s "$LOGO_PATH" ]]; then
   printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' | base64 -d >"$LOGO_PATH" 2>/dev/null || true
 fi
 
-# Plymouth แต่ละเวอร์ชัน/ดิสโทรรองรับ Image.Text/ฟอนต์ไทยไม่เท่ากัน
-# จึง render ข้อความเป็น PNG ไว้ก่อน แล้วให้ theme โหลดรูปภาพล้วน ๆ (เสถียรกว่า MX/Debian หลายรุ่น)
-# ต้องติดตั้งฟอนต์ไทยก่อน render — ไม่งั้นจะได้ tofu (□□□) ทั้งบรรทัด
-apt-get install -y --no-install-recommends fonts-thai-tlwg fonts-noto fonts-noto-core 2>/dev/null || \
-  apt-get install -y --no-install-recommends fonts-thai-tlwg 2>/dev/null || true
-fc-cache -f 2>/dev/null || true
-
-# หา path ของฟอนต์ไทยจริง ๆ ผ่าน fontconfig (แม่นกว่าใช้ family name กับ ImageMagick)
-THAI_FONT_FILE=""
-if have fc-match; then
-  for q in "Noto Sans Thai:style=Bold" "Loma:style=Bold" "Norasi:style=Bold" "TlwgTypist:style=Bold" \
-           "Noto Sans Thai" "Loma" "Norasi" "TlwgTypist" "Waree" "Umpush"; do
-    f=$(fc-match -f '%{file}\n' "$q" 2>/dev/null || true)
-    if [[ -n "$f" && -f "$f" ]] && (fc-match -f '%{family}\n' "$q" 2>/dev/null | grep -qiE 'thai|loma|norasi|tlwg|waree|umpush|noto'); then
-      THAI_FONT_FILE="$f"; break
-    fi
-  done
-fi
-[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/tlwg/*.ttf 2>/dev/null | head -1)"
-[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/noto/NotoSansThai*.ttf 2>/dev/null | head -1)"
-log "   ▶ ฟอนต์ไทยที่ใช้ render Plymouth: ${THAI_FONT_FILE:-<not found>}"
-
 make_text_png() {
-  local text="$1" out="$2" size="${3:-36}" width="${4:-900}" height="${5:-90}"
+  local text out size width height
+  text="$(im_safe_text "$1")"
+  out="$2"
+  size="${3:-36}"
+  width="${4:-900}"
+  height="${5:-90}"
   rm -f "$out"
   if have convert; then
     # 1) ลองฟอนต์ไทยที่ค้นพบก่อน (ส่ง path ตรง)
@@ -1055,22 +1170,14 @@ if [[ -f /etc/default/grub ]]; then
   # ลบ token ที่ทำให้ข้อความ boot โผล่หรือทับ loglevel=0
   NEW=$(echo "$NEW" | sed -E 's/(^| )(nosplash|noquiet|debug|noplymouth|plymouth.enable=0|systemd.show_status=1|splash=verbose|text)( |$)/ /g; s/(^| )loglevel=[0-9]+( |$)/ /g' | xargs)
   NEW="$(echo "$NEW loglevel=0" | xargs)"
-  if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
-    sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$NEW\"|" /etc/default/grub
-  else
-    echo "GRUB_CMDLINE_LINUX_DEFAULT=\"$NEW\"" >> /etc/default/grub
-  fi
+  set_grub_kv GRUB_CMDLINE_LINUX_DEFAULT "$NEW"
 
   # เผื่อ MX/systemd entry บางแบบอ่าน GRUB_CMDLINE_LINUX ด้วย ให้ใส่ splash ซ้ำแบบปลอดภัย
   CUR2=$(grep '^GRUB_CMDLINE_LINUX=' /etc/default/grub 2>/dev/null | sed 's/^[^=]*=//; s/^"//; s/"$//')
   NEW2="$CUR2"
   for tok in quiet splash; do [[ "$NEW2" != *"$tok"* ]] && NEW2="$NEW2 $tok"; done
   NEW2=$(echo "$NEW2" | xargs)
-  if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
-    sed -i "s|^GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\"$NEW2\"|" /etc/default/grub
-  else
-    echo "GRUB_CMDLINE_LINUX=\"$NEW2\"" >> /etc/default/grub
-  fi
+  set_grub_kv GRUB_CMDLINE_LINUX "$NEW2"
 
   # gfxpayload=keep — สำคัญมากบน MX/EFI ให้ Plymouth ใช้ resolution เดียวกับ GRUB
   if grep -q '^GRUB_GFXMODE=' /etc/default/grub; then
@@ -1184,16 +1291,17 @@ EOF
 WALLPAPER=/usr/share/backgrounds/smartschool-wallpaper.png
 install -d -m 755 /usr/share/backgrounds
 if have convert; then
+  _safe_cms_name="$(im_safe_text "$CMS_NAME")"
   if [[ -f "$LOGO_PATH" ]]; then
     convert -size 1920x1080 "xc:$CMS_COLOR" \
       \( "$LOGO_PATH" -resize 320x320 \) -gravity center -composite \
-      -font DejaVu-Sans-Bold -pointsize 42 -fill white \
-      -gravity south -annotate +0+180 "$CMS_NAME" \
+      -font "${THAI_FONT_FILE:-DejaVu-Sans-Bold}" -pointsize 42 -fill white \
+      -gravity south -annotate +0+180 "$_safe_cms_name" \
       "$WALLPAPER" 2>/dev/null || true
   else
     convert -size 1920x1080 "xc:$CMS_COLOR" \
-      -font DejaVu-Sans-Bold -pointsize 56 -fill white \
-      -gravity center -annotate +0+0 "$CMS_NAME" \
+      -font "${THAI_FONT_FILE:-DejaVu-Sans-Bold}" -pointsize 56 -fill white \
+      -gravity center -annotate +0+0 "$_safe_cms_name" \
       "$WALLPAPER" 2>/dev/null || true
   fi
 fi
@@ -1536,7 +1644,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
-  systemctl enable kiosk-extension-update.timer >/dev/null 2>&1 || true
+  systemctl enable --now kiosk-extension-update.timer >/dev/null 2>&1 || true
 
   if [[ -f "$EXT_DIR/manifest.json" ]]; then
     EXT_FLAG="--load-extension=$EXT_DIR --disable-extensions-except=$EXT_DIR"
@@ -1566,7 +1674,9 @@ After=local-fs.target
 [Service]
 Type=oneshot
 ExecStart=/bin/bash -c '\
-  rm -rf $USER_HOME/.cache $USER_HOME/.config/chromium $USER_HOME/.config/google-chrome \
+  find $USER_HOME/.cache -mindepth 1 -maxdepth 1 ! -name chromium -exec rm -rf {} + 2>/dev/null || true; \
+  rm -rf $USER_HOME/.cache/chromium/* $USER_HOME/.cache/chromium/.[!.]* \
+         $USER_HOME/.config/chromium $USER_HOME/.config/google-chrome \
          $USER_HOME/.mozilla $USER_HOME/Downloads/* $USER_HOME/Desktop/*.desktop \
          $USER_HOME/Documents/* $USER_HOME/Pictures/* $USER_HOME/Videos/* \
          $USER_HOME/.local/share/recently-used.xbel 2>/dev/null; \
@@ -1693,6 +1803,8 @@ xset s off -dpms s noblank 2>/dev/null || true
 
 _APPEND_KIOSK() { case "\$1" in *\?*) echo "\$1&kiosk=1";; *) echo "\$1?kiosk=1";; esac; }
 MAIN_URL="\$(_APPEND_KIOSK "$KIOSK_URL")"
+mkdir -p "/run/user/\$(id -u)" 2>/dev/null || true
+printf '%s' "\$MAIN_URL" > "/run/user/\$(id -u)/kiosk-target-url" 2>/dev/null || true
 # respawn loop — ถ้า chromium crash/quit จะเปิดใหม่ทันที (backoff กัน spawn รัว ๆ)
 while true; do
   rm -f "$PROFILE_DIR"/Singleton* 2>/dev/null || true
@@ -1721,6 +1833,8 @@ TARGET_URL="\$PRIMARY_URL"
 # อย่าหน่วงการเปิด Chromium ระหว่างรอ Wi-Fi; fallback เฉพาะเมื่อ URL เดิมตอบว่าไม่มีหน้าจริง
 P_CODE=\$(curl -sSL -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 4 "\$PRIMARY_URL" 2>/dev/null || true)
 if [[ "\$P_CODE" =~ ^(4|5)[0-9][0-9]$ ]]; then TARGET_URL="\$FALLBACK_URL"; fi
+mkdir -p "\$RUNTIME_DIR" 2>/dev/null || true
+printf '%s' "\$TARGET_URL" > "\$RUNTIME_DIR/kiosk-target-url" 2>/dev/null || true
 logger -t kiosk "opening \$TARGET_URL (configured=\$PRIMARY_URL)"
 PREF="$DOOR_PROFILE/Default/Preferences"
 [[ -f "\$PREF" ]] && sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' "\$PREF" || true
@@ -1956,7 +2070,9 @@ cat >/opt/kiosk/healthcheck.sh <<EOF
 #!/usr/bin/env bash
 fails=0
 while true; do
-  if curl -sf --max-time 5 -o /dev/null "$KIOSK_URL"; then
+  CHECK_URL="\$(cat "/run/user/\$(id -u)/kiosk-target-url" 2>/dev/null || true)"
+  [[ -z "\$CHECK_URL" ]] && CHECK_URL="$KIOSK_URL"
+  if curl -sf --max-time 5 -o /dev/null "\$CHECK_URL"; then
     fails=0
   else
     fails=\$((fails+1))
@@ -2062,14 +2178,14 @@ if [[ -f /etc/default/grub ]]; then
   done
   NEW=$(echo "$NEW" | sed -E 's/(^| )(nosplash|noquiet|debug|noplymouth|plymouth.enable=0|systemd.show_status=1|splash=verbose|text)( |$)/ /g; s/(^| )loglevel=[0-9]+( |$)/ /g' | xargs)
   NEW="$(echo "$NEW loglevel=0" | xargs)"
-  sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$NEW\"|" /etc/default/grub || true
+  set_grub_kv GRUB_CMDLINE_LINUX_DEFAULT "$NEW" || true
   update-grub >/dev/null 2>&1 || true
 fi
 
 # fstab: noatime (ยืดอายุ eMMC/SSD)
 if [[ -f /etc/fstab ]] && ! grep -q "noatime.*# kiosk" /etc/fstab; then
   backup_once /etc/fstab
-  awk 'BEGIN{OFS="\t"} /^[^#]/ && $2=="/" && $4 !~ /noatime/ { $4=$4",noatime,nodiratime"; $0=$0" # kiosk" } { print }' /etc/fstab >/etc/fstab.new && mv /etc/fstab.new /etc/fstab
+  if awk 'BEGIN{OFS="\t"} /^[^#]/ && $2=="/" && $4 !~ /noatime/ { $4=$4",noatime,nodiratime"; $0=$0" # kiosk" } { print }' /etc/fstab >/etc/fstab.new && [[ -s /etc/fstab.new ]]; then mv /etc/fstab.new /etc/fstab; else rm -f /etc/fstab.new; fi
 fi
 
 # journald ใน RAM 50MB
@@ -2080,6 +2196,7 @@ Storage=volatile
 RuntimeMaxUse=50M
 SystemMaxUse=50M
 EOF
+setup_disk_guard
 
 # ปิด core dump
 echo "* hard core 0" >/etc/security/limits.d/kiosk-nocore.conf
@@ -2192,7 +2309,10 @@ EOF
 fi
 
 # ---------------- 9) Daily reboot + Power schedule ----------------
-if [[ -n "$KIOSK_DAILY_REBOOT" ]]; then
+if [[ -n "$KIOSK_DAILY_REBOOT" ]] && ! valid_hhmm "$KIOSK_DAILY_REBOOT"; then
+  log "⚠  [9/10] รูปแบบเวลารีบูต '$KIOSK_DAILY_REBOOT' ไม่ถูกต้อง (ต้องเป็น HH:MM) — ข้ามการตั้งเวลา"
+  systemctl disable --now kiosk-daily-reboot.timer >/dev/null 2>&1 || true
+elif [[ -n "$KIOSK_DAILY_REBOOT" ]]; then
   log "▶  [9/10] ตั้ง reboot รายวันเวลา $KIOSK_DAILY_REBOOT..."
   HH=${KIOSK_DAILY_REBOOT%%:*}
   MM=${KIOSK_DAILY_REBOOT##*:}
@@ -2231,14 +2351,15 @@ if [[ "\$CHARGE_MAX" -gt 0 && -w "\$BAT/charge_control_end_threshold" ]]; then
   echo "\$CHARGE_MAX" > "\$BAT/charge_control_end_threshold" 2>/dev/null || true
 fi
 
-CAP=\$(cat "\$BAT/capacity" 2>/dev/null || echo 100)
+CAP=\$(cat "\$BAT/capacity" 2>/dev/null || true)
+case "\$CAP" in ''|*[!0-9]*) CAP="" ;; esac
 STAT=\$(cat "\$BAT/status" 2>/dev/null || echo Unknown)
 AC=1
 [[ -f \$BASE/AC/online ]] && AC=\$(cat \$BASE/AC/online)
-printf '{"percent":%s,"status":"%s","on_ac":%s,"ts":"%s"}\n' "\$CAP" "\$STAT" "\$AC" "\$(date -Iseconds)" > /run/kiosk-battery.json 2>/dev/null || true
+printf '{"percent":%s,"status":"%s","on_ac":%s,"ts":"%s"}\n' "\${CAP:-null}" "\$STAT" "\$AC" "\$(date -Iseconds)" > /run/kiosk-battery.json 2>/dev/null || true
 
 # 2) แบตวิกฤต + ไม่ได้เสียบไฟ → ตั้ง wakealarm แล้ว shutdown
-if [[ "\$CRIT" -gt 0 && "\$CAP" -le "\$CRIT" && "\$AC" != "1" ]]; then
+if [[ -n "\$CAP" && "\$CRIT" -gt 0 && "\$CAP" -le "\$CRIT" && "\$AC" != "1" ]]; then
   logger "kiosk: battery critical (\$CAP%) → safe shutdown"
   [[ -x /opt/kiosk/arm-wakealarm.sh ]] && /opt/kiosk/arm-wakealarm.sh || true
   /sbin/shutdown -h +1 "Battery critical (\$CAP%) — kiosk safe shutdown"
@@ -2263,12 +2384,8 @@ AccuracySec=30s
 [Install]
 WantedBy=timers.target
 EOF
-cat >/etc/cron.d/kiosk-battery <<'EOF'
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-*/2 * * * * root /opt/kiosk/battery-guard.sh >/dev/null 2>&1
-EOF
-chmod 0644 /etc/cron.d/kiosk-battery
+# ใช้ systemd timer ตัวเดียว (ไม่ตั้ง cron ซ้ำซ้อน)
+rm -f /etc/cron.d/kiosk-battery
 systemctl daemon-reload
 systemctl enable --now kiosk-battery.timer >/dev/null 2>&1 || true
 /opt/kiosk/battery-guard.sh || true
@@ -2298,10 +2415,18 @@ if [[ -n "$KIOSK_POWER_ON" || -n "$KIOSK_POWER_OFF" ]]; then
 POWER_ON="${KIOSK_POWER_ON:-}"
 if [[ -n "\$POWER_ON" ]]; then
   # คำนวณ epoch สำหรับ POWER_ON วันถัดไป (ถ้าเวลาผ่านไปแล้ววันนี้)
-  TARGET=\$(date -d "today \$POWER_ON" +%s 2>/dev/null || echo 0)
+  TARGET=\$(date -d "today \$POWER_ON" +%s 2>/dev/null || true)
   NOW=\$(date +%s)
+  if [[ -z "\$TARGET" || ! "\$TARGET" =~ ^[0-9]+$ ]]; then
+    logger "kiosk: invalid POWER_ON '\$POWER_ON' — aborting scheduled shutdown"
+    exit 1
+  fi
   if [[ "\$TARGET" -le "\$NOW" ]]; then
-    TARGET=\$(date -d "tomorrow \$POWER_ON" +%s)
+    TARGET=\$(date -d "tomorrow \$POWER_ON" +%s 2>/dev/null || true)
+  fi
+  if [[ -z "\$TARGET" || ! "\$TARGET" =~ ^[0-9]+$ || "\$TARGET" -le "\$NOW" ]]; then
+    logger "kiosk: cannot compute wakealarm for '\$POWER_ON' — aborting scheduled shutdown"
+    exit 1
   fi
   echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || true
   echo "\$TARGET" > /sys/class/rtc/rtc0/wakealarm 2>/dev/null || \
@@ -2312,7 +2437,11 @@ fi
 EOF
   chmod +x /opt/kiosk/power-cycle.sh
 
-  if [[ -n "$KIOSK_POWER_OFF" ]]; then
+  if [[ -n "$KIOSK_POWER_OFF" ]] && ! valid_hhmm "$KIOSK_POWER_OFF"; then
+    log "⚠  รูปแบบเวลาปิดเครื่อง '$KIOSK_POWER_OFF' ไม่ถูกต้อง (ต้องเป็น HH:MM) — ข้ามการตั้งเวลา"
+    rm -f /etc/cron.d/kiosk-power-off /etc/systemd/system/kiosk-power-off.timer /etc/systemd/system/kiosk-power-off.service 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+  elif [[ -n "$KIOSK_POWER_OFF" ]]; then
     OFF_HH=${KIOSK_POWER_OFF%%:*}
     OFF_MM=${KIOSK_POWER_OFF##*:}
     cat >/etc/systemd/system/kiosk-power-off.service <<EOF
@@ -2370,7 +2499,11 @@ EOF
   # ---- Power-ON: re-arm BIOS RTC wakealarm ต่อเนื่อง ----
   # ตั้ง timer แสดงในรายการ (คู่กับ kiosk-power-off) + re-arm ทุก 10 นาที
   # ป้องกันกรณี kernel/BIOS เคลียร์ wakealarm หลัง suspend/ไฟกระพริบ
-  if [[ -n "$KIOSK_POWER_ON" ]]; then
+  if [[ -n "$KIOSK_POWER_ON" ]] && ! valid_hhmm "$KIOSK_POWER_ON"; then
+    log "⚠  รูปแบบเวลาเปิดเครื่อง '$KIOSK_POWER_ON' ไม่ถูกต้อง (ต้องเป็น HH:MM) — ข้ามการตั้งเวลา"
+    rm -f /etc/cron.d/kiosk-arm-wakealarm /etc/systemd/system/kiosk-power-on.timer /etc/systemd/system/kiosk-power-on.service /opt/kiosk/arm-wakealarm.sh 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+  elif [[ -n "$KIOSK_POWER_ON" ]]; then
     ON_HH=${KIOSK_POWER_ON%%:*}
     ON_MM=${KIOSK_POWER_ON##*:}
 

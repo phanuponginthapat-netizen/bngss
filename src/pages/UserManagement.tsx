@@ -36,6 +36,7 @@ import {
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import type { AppRole } from "@/hooks/useUserRole";
 import * as XLSX from "xlsx";
 import DepartmentManagementPage from "@/pages/admin/DepartmentManagementPage";
@@ -166,10 +167,11 @@ const UserManagement = () => {
     setGraduating(true);
     try {
       // Get classrooms matching terminal grades
-      const { data: termClassrooms } = await supabase
+      const { data: termClassrooms, error: clsErr } = await supabase
         .from("classrooms")
         .select("id, grade_level")
         .in("grade_level", settingTerminalGrades);
+      if (clsErr) throw clsErr;
 
       if (!termClassrooms || termClassrooms.length === 0) {
         swal.toast.info("ไม่พบห้องเรียนที่ตรงกับระดับชั้นจบ");
@@ -180,11 +182,12 @@ const UserManagement = () => {
       const classroomIds = termClassrooms.map(c => c.id);
       
       // Get students in those classrooms
-      const { data: studentsToGraduate } = await supabase
+      const { data: studentsToGraduate, error: stuErr } = await supabase
         .from("students")
         .select("id, student_code, classroom_id, classrooms!students_classroom_id_fkey(grade_level)")
         .in("classroom_id", classroomIds)
         .eq("status", "active");
+      if (stuErr) throw stuErr;
 
       if (!studentsToGraduate || studentsToGraduate.length === 0) {
         swal.toast.info("ไม่พบนักเรียนที่ต้องจบการศึกษา");
@@ -192,23 +195,34 @@ const UserManagement = () => {
         return;
       }
 
-      // Calculate GPA for each student — ดึงข้อมูลครั้งเดียวแล้วคำนวณในหน่วยความจำ (เร็วกว่าเดิมมาก)
+      // Calculate GPA for each student — ดึงข้อมูลแบบแบ่งหน้า + ตรวจ error
       const currentYear = new Date().getFullYear();
-      const studentCodes = studentsToGraduate.map((s: any) => s.student_code).filter(Boolean);
-      const [{ data: subs }, { data: allScores }] = await Promise.all([
-        supabase.from("subjects").select("id, credits"),
-        studentCodes.length
-          ? supabase.from("student_scores").select("student_code, grade_point, subject_id").in("student_code", studentCodes)
-          : Promise.resolve({ data: [] as any[] } as any),
-      ]);
-      const subMap = new Map((subs || []).map((s: any) => [s.id, s.credits || 0]));
+      const studentCodes = Array.from(new Set(studentsToGraduate.map((s: any) => s.student_code).filter(Boolean))) as string[];
+      const subs = await fetchAllRows((from, to) =>
+        supabase.from("subjects").select("id, credits").order("id").range(from, to),
+      );
+      const allScores: any[] = [];
+      for (let i = 0; i < studentCodes.length; i += 200) {
+        const chunkCodes = studentCodes.slice(i, i + 200);
+        const rows = await fetchAllRows((from, to) =>
+          supabase
+            .from("student_scores")
+            .select("id, student_code, grade, grade_point, subject_id")
+            .in("student_code", chunkCodes)
+            .order("id")
+            .range(from, to),
+        );
+        allScores.push(...rows);
+      }
+      const subMap = new Map(subs.map((s: any) => [s.id, Number(s.credits) || 0]));
       const scoresByCode = new Map<string, any[]>();
-      (allScores || []).forEach((sc: any) => {
+      allScores.forEach((sc: any) => {
         const arr = scoresByCode.get(sc.student_code) || [];
         arr.push(sc);
         scoresByCode.set(sc.student_code, arr);
       });
 
+      const NON_NUMERIC_GRADES = new Set(["ร", "มส", "มผ", "ผ"]);
       let count = 0;
       const CHUNK = 25;
       for (let i = 0; i < studentsToGraduate.length; i += CHUNK) {
@@ -216,12 +230,18 @@ const UserManagement = () => {
         await Promise.all(chunk.map(async (st: any) => {
           let totalWeighted = 0, totalCredits = 0;
           (scoresByCode.get(st.student_code) || []).forEach((sc: any) => {
+            if (sc.grade_point == null) return;
+            const gp = Number(sc.grade_point);
+            if (!Number.isFinite(gp)) return;
+            const g = String(sc.grade ?? "").trim();
+            if (g && NON_NUMERIC_GRADES.has(g)) return;
             const credits = subMap.get(sc.subject_id) || 0;
-            totalWeighted += (sc.grade_point || 0) * credits;
+            if (credits <= 0) return;
+            totalWeighted += gp * credits;
             totalCredits += credits;
           });
           const gpa = totalCredits > 0 ? Math.round((totalWeighted / totalCredits) * 100) / 100 : 0;
-          await supabase.from("students").update({
+          const { error: updErr } = await supabase.from("students").update({
             status: "graduated",
             graduated_at: todayBangkok(),
             graduation_year: currentYear,
@@ -229,15 +249,17 @@ const UserManagement = () => {
             graduation_level: st.classrooms?.grade_level || "",
             classroom_id: null,
           }).eq("id", st.id);
+          if (updErr) throw updErr;
           count++;
         }));
       }
 
       // Change role to alumni instead of deleting auth accounts
       const graduatedIds = studentsToGraduate.map(s => s.id);
-      await supabase.functions.invoke("manage-users", {
+      const { error: fnErr } = await supabase.functions.invoke("manage-users", {
         body: { action: "graduate_students", student_ids: graduatedIds },
       });
+      if (fnErr) throw fnErr;
 
       swal.toast.success(`จบการศึกษาสำเร็จ ${count} คน — ย้ายบัญชีไปศิษย์เก่าเรียบร้อย`);
       fetchUsers();

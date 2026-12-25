@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,11 +66,12 @@ export default function ScoreStatusPage() {
   });
 
   // ครูประจำชั้น → เลือกห้องของตนเองให้อัตโนมัติ
-  const { data: myPersonnelId } = useQuery({
+  const { data: myPersonnelId, error: myPersonnelError } = useQuery({
     queryKey: ["score-status-me", userId],
     enabled: !!userId,
     queryFn: async () => {
-      const { data } = await supabase.rpc("get_my_personnel" as any);
+      const { data, error } = await supabase.rpc("get_my_personnel" as any);
+      if (error) throw error;
       return (Array.isArray(data) ? data[0]?.id : (data as any)?.id) ?? null;
     },
   });
@@ -89,6 +91,7 @@ export default function ScoreStatusPage() {
       if (year === null || (semester !== "1" && semester !== "2")) throw new Error("กรุณาเลือกปีการศึกษาและภาคเรียน");
       const sem = Number(semester);
       const yrs = yearsMatch(year);
+      const ceYear = year > 2400 ? year - 543 : year;
       const [assignRes, studentRes, fileRes] = await Promise.all([
         supabase.from("teacher_assignments")
           .select("subject_id, personnel_id, semester, academic_year, subjects(id, code, name_th, credits, subject_type), personnel(prefix, first_name, last_name, user_id)")
@@ -110,14 +113,20 @@ export default function ScoreStatusPage() {
       const subjectIds = Array.from(new Set(assigns.map((a: any) => a.subject_id)));
       const scored = new Map<string, Set<string>>();
       if (subjectIds.length && codes.length) {
-        // แบ่งชุดรหัสเพื่อไม่ให้ URL ยาวเกิน
+        // แบ่งชุดรหัสเพื่อไม่ให้ URL ยาวเกิน + กรองเทอม/ปี ค.ศ. ใน SQL + แบ่งหน้า
         for (let i = 0; i < codes.length; i += 200) {
-          const { data, error } = await supabase.from("student_scores")
-            .select("subject_id, student_code, total_score, grade, semester, academic_year")
-            .in("subject_id", subjectIds)
-            .in("student_code", codes.slice(i, i + 200));
-          if (error) throw error;
-          (data || []).forEach((r: any) => {
+          const codeChunk = codes.slice(i, i + 200);
+          const data = await fetchAllRows((from, to) =>
+            supabase.from("student_scores")
+              .select("id, subject_id, student_code, total_score, grade, semester, academic_year")
+              .in("subject_id", subjectIds)
+              .in("student_code", codeChunk)
+              .eq("semester", sem)
+              .eq("academic_year", ceYear)
+              .order("id")
+              .range(from, to),
+          );
+          data.forEach((r: any) => {
             if (!matchesAcademicTerm(r, year, sem)) return;
             if (r.total_score == null && !r.grade) return;
             const studentCodes = scored.get(r.subject_id) ?? new Set<string>();
@@ -266,7 +275,7 @@ export default function ScoreStatusPage() {
             <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-10" />)}</div>
           ) : periodError ? (
             <p className="py-10 text-center text-sm text-destructive">{periodError}</p>
-          ) : roomsError || scoresError ? (
+          ) : roomsError || scoresError || myPersonnelError ? (
             <p role="alert" className="py-10 text-center text-sm text-destructive">โหลดสถานะคะแนนไม่สำเร็จ กรุณารีเฟรชอีกครั้ง</p>
           ) : !semester ? (
             <p className="py-10 text-center text-sm text-muted-foreground">กรุณาเลือกภาคเรียน</p>

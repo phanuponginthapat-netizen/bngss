@@ -1,4 +1,5 @@
 """Run saved school power plans offline; a cancelled daily countdown stays cancelled."""
+from datetime import timedelta
 import re
 
 def minute(value):
@@ -18,7 +19,11 @@ def plan(settings, now):
 class DailyShutdown:
     def __init__(self):self.last_key=None
     def reserve(self, now, settings):
-        key=(now.date().isoformat(),settings.get('power_off_time'),settings.get('power_off_action'))
+        shut=minute(settings.get('power_off_time'))
+        occ_date=now.date()
+        if shut is not None and (now.hour*60+now.minute)<shut:
+            occ_date=occ_date-timedelta(days=1)
+        key=(occ_date.isoformat(),settings.get('power_off_time'),settings.get('power_off_action'))
         if self.last_key==key:return False
         self.last_key=key
         return True

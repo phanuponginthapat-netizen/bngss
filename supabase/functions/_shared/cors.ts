@@ -2,10 +2,9 @@
 // Import the one you need instead of re-declaring `corsHeaders` locally.
 
 const ALLOWED_ORIGINS = [
-  "https://bngss.vercel.app",
-  "https://bngss.lovable.app",
-  "https://www.bngss.online",
   "https://bngss.online",
+  "https://www.bngss.online",
+  "https://bngss.lovable.app",
   "http://localhost:8080",
   "http://localhost:3000",
   // Native app (Capacitor Android/iOS) web origins

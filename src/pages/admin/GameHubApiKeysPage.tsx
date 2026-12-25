@@ -87,6 +87,9 @@ export default function GameHubApiKeysPage() {
       <Card>
         <CardHeader><CardTitle className="text-base">คู่มือใช้งานสำหรับเกมภายนอก</CardTitle></CardHeader>
         <CardContent className="text-sm space-y-2 text-muted-foreground">
+          <p className="rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-foreground">
+            หมายเหตุ: Edge Functions <code className="bg-muted px-1 rounded">games-auth</code>, <code className="bg-muted px-1 rounded">games-submit</code> และ <code className="bg-muted px-1 rounded">games-leaderboard</code> ถูกนำออกแล้วในโหมด cloud-only — API ด้านล่างยังไม่พร้อมใช้งานในระบบปัจจุบัน
+          </p>
           <p>1. เกมภายนอกสแกน QR บัตรนักเรียน แล้วส่งไป <code className="bg-muted px-1 rounded">POST /functions/v1/games-auth</code></p>
           <p>2. รับ <code className="bg-muted px-1 rounded">session_token</code> ที่อายุสั้น พร้อมข้อมูลนักเรียน (ระดับชั้น, ช่วงวัย)</p>
           <p>3. เล่นจบยิงผลกลับที่ <code className="bg-muted px-1 rounded">POST /functions/v1/games-submit</code> พร้อม <code className="bg-muted px-1 rounded">game_id, score, session_token</code></p>

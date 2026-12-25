@@ -9,18 +9,18 @@ import { markMissingAsAbsent, readDigestRows, resolveDigestStatuses } from "../_
 import { deliverTeacherDigest, teacherDigestDue } from "../_shared/teacherAttendanceDigest.ts";
 import { fanout } from "../_shared/fanout.ts";
 import { getSecret } from "../_shared/getSecret.ts";
+import { addDaysBkkISO } from "../_shared/thaiDate.ts";
 
 const cors = corsHeadersWithCronAndMethods;
 
 function bkkDate(offsetDays = 0): string {
-  const now = new Date(Date.now() + offsetDays * 86400000);
-  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-  const bkk = new Date(utc + 7 * 3600 * 1000);
-  return bkk.toISOString().slice(0, 10);
+  return addDaysBkkISO(offsetDays);
 }
 function thDate(d: string): string {
-  try { return new Date(d).toLocaleDateString("th-TH-u-ca-buddhist", { day: "numeric", month: "long", year: "numeric" }); }
-  catch { return d; }
+  try {
+    const dt = /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T12:00:00+07:00`) : new Date(d);
+    return dt.toLocaleDateString("th-TH-u-ca-buddhist", { timeZone: "Asia/Bangkok", day: "numeric", month: "long", year: "numeric" });
+  } catch { return d; }
 }
 
 function shortThDate(d: string): string {
@@ -90,7 +90,7 @@ async function shortChartUrl(config: unknown): Promise<string> {
     console.error("quickchart short url failed", res.status, await res.text().catch(() => ""));
   } catch (e) { console.error("quickchart short url error", e); }
   const params = new URLSearchParams({
-    c: JSON.stringify(config), width: "1100", height: "620", backgroundColor: "white", devicePixelRatio: "2",
+    c: JSON.stringify(config), width: "1100", height: 620, backgroundColor: "white", devicePixelRatio: "2",
   });
   return `https://quickchart.io/chart?${params.toString()}`;
 }
@@ -99,8 +99,11 @@ async function shortChartUrl(config: unknown): Promise<string> {
 /** เวลา/วันปัจจุบันตามเวลาไทย */
 function bkkNow(): { minutes: number; dow: number } {
   const now = new Date();
-  const bkk = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + 7 * 3600 * 1000);
-  return { minutes: bkk.getHours() * 60 + bkk.getMinutes(), dow: bkk.getDay() };
+  const [hh, mm] = now.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+  }).split(":").map(Number);
+  const dow = new Date(`${bkkDate(0)}T12:00:00+07:00`).getUTCDay();
+  return { minutes: hh * 60 + mm, dow };
 }
 
 async function getSettings(sb: any): Promise<Record<string, string>> {
@@ -207,7 +210,7 @@ serve(async (req) => {
         .in("scan_type", ["entry", "assembly"]).order("id").range(start, end));
       const statusByStudent = resolveDigestStatuses(attRows, scanRows, settings.clock_late_threshold || "08:30");
       // Past the check-in window → students with no record/scan count as absent.
-      const nowClock = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const nowClock = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
       markMissingAsAbsent(statusByStudent, ((studs as any[]) || []).map((s) => s.id), nowClock,
         settings.clock_in_end || settings.clock_late_threshold || "08:30");
 
@@ -360,7 +363,9 @@ serve(async (req) => {
       }
     }
 
-    return new Response(JSON.stringify({ ok: results.every((r) => r.ok !== false), date: today, app, count: results.length, sent: results.filter((r) => r.ok).length, already_sent: alreadySent, totals, results }), {
+    const ok = results.every((r) => r.ok !== false);
+    return new Response(JSON.stringify({ ok, date: today, app, count: results.length, sent: results.filter((r) => r.ok).length, already_sent: alreadySent, totals, results }), {
+      status: ok ? 200 : 502,
       headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch (e) {

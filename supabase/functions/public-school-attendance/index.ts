@@ -12,7 +12,7 @@ serve(async req => {
     const body = await req.json();
     const now = new Date();
     const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
-    const clock = now.toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false });
+    const clock = now.toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23" });
     const sb = makeAdmin();
     const [periodResult, settingsResult] = await Promise.all([
       sb.from("academic_periods").select("academic_year_be, semester, start_date, end_date").order("start_date", { ascending: false }),

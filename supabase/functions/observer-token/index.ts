@@ -3,6 +3,7 @@
 import { authorizeObserverAdmin } from "../_shared/observerAuthorization.ts";
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { corsHeadersPost } from "../_shared/cors.ts";
+import { rateLimit } from "../_shared/rateLimit.ts";
 
 function generateToken(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, "0")).join("");
@@ -98,6 +99,9 @@ Deno.serve(async (req) => {
 
     // ── verify ──────────────────────────────────────────────────────────
     if (action === "verify") {
+      const rl = await rateLimit(req, { name: "observer-token-verify", limit: 20, windowMs: 60_000 });
+      if (rl.blocked) return rl.response!;
+
       if (!token || typeof token !== "string") {
         return new Response(JSON.stringify({ error: "token_required" }), {
           status: 400,
@@ -105,32 +109,43 @@ Deno.serve(async (req) => {
         });
       }
 
-      const { data: row, error: selErr } = await admin
-        .from("observer_tokens")
-        .select("id, observer_name, is_active, expires_at, use_count, max_uses")
-        .eq("token", token)
-        .maybeSingle();
+      let verifiedObserver: string | null = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { data: row, error: selErr } = await admin
+          .from("observer_tokens")
+          .select("id, observer_name, is_active, expires_at, use_count, max_uses")
+          .eq("token", token)
+          .maybeSingle();
 
-      if (selErr || !row) {
-        return new Response(JSON.stringify({ valid: false }), {
-          status: 200,
-          headers: { ...corsHeadersPost, "Content-Type": "application/json" },
-        });
+        if (selErr || !row || !row.is_active || new Date(row.expires_at) <= new Date() || row.use_count >= row.max_uses) {
+          return new Response(JSON.stringify({ valid: false }), {
+            status: 200,
+            headers: { ...corsHeadersPost, "Content-Type": "application/json" },
+          });
+        }
+
+        const { data: updated, error: updErr } = await admin
+          .from("observer_tokens")
+          .update({ use_count: row.use_count + 1 })
+          .eq("id", row.id)
+          .eq("is_active", true)
+          .eq("use_count", row.use_count)
+          .lt("use_count", row.max_uses)
+          .select("id");
+
+        if (updErr) {
+          return new Response(JSON.stringify({ valid: false }), {
+            status: 200,
+            headers: { ...corsHeadersPost, "Content-Type": "application/json" },
+          });
+        }
+        if (updated && updated.length > 0) {
+          verifiedObserver = row.observer_name;
+          break;
+        }
       }
 
-      if (!row.is_active || new Date(row.expires_at) <= new Date() || row.use_count >= row.max_uses) {
-        return new Response(JSON.stringify({ valid: false }), {
-          status: 200,
-          headers: { ...corsHeadersPost, "Content-Type": "application/json" },
-        });
-      }
-
-      const { error: updErr } = await admin
-        .from("observer_tokens")
-        .update({ use_count: row.use_count + 1 })
-        .eq("id", row.id);
-
-      if (updErr) {
+      if (!verifiedObserver) {
         return new Response(JSON.stringify({ valid: false }), {
           status: 200,
           headers: { ...corsHeadersPost, "Content-Type": "application/json" },
@@ -138,7 +153,7 @@ Deno.serve(async (req) => {
       }
 
       return new Response(
-        JSON.stringify({ valid: true, observer_name: row.observer_name }),
+        JSON.stringify({ valid: true, observer_name: verifiedObserver }),
         { status: 200, headers: { ...corsHeadersPost, "Content-Type": "application/json" } },
       );
     }

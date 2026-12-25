@@ -6,34 +6,25 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getSecret } from "./getSecret.ts";
 import { secretKeys } from "./secretKeys.ts";
+import { timingSafeEqualStr } from "./callerAuth.ts";
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
-  return diff === 0;
-}
+export { timingSafeEqualStr };
 
 export async function requireCronOrAdmin(
   req: Request,
   corsHeaders: Record<string, string>,
 ): Promise<Response | null> {
-  let cronSecret = await getSecret(secretKeys.cron);
-  if (!cronSecret) {
-    // Auto-provision so a remixed project has a valid CRON_SECRET stored in app_secrets.
-    // (pg_cron jobs still need to be reconfigured with the new value, but admin JWT keeps working.)
-    try {
-      const { generateCronSecret } = await import("./provisionSecrets.ts");
-      const { invalidateSecretCache } = await import("./getSecret.ts");
-      cronSecret = await generateCronSecret();
-      invalidateSecretCache(secretKeys.cron);
-    } catch { /* ignore, fall through to admin JWT path */ }
-  }
+  const cronSecret = await getSecret(secretKeys.cron).catch(() => null);
   const provided = req.headers.get("x-cron-secret");
-  if (cronSecret && provided && timingSafeEqualStr(provided, cronSecret)) return null;
+  if (provided) {
+    if (!cronSecret) {
+      return new Response(JSON.stringify({ error: "CRON_SECRET not configured" }), {
+        status: 503,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (timingSafeEqualStr(provided, cronSecret)) return null;
+  }
 
   const authHeader = req.headers.get("Authorization") ?? "";
   if (authHeader.startsWith("Bearer ")) {
@@ -46,10 +37,16 @@ export async function requireCronOrAdmin(
       const { data: { user } } = await userClient.auth.getUser();
       if (user) {
         const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-        const { data: roles } = await admin
+        const { data: roles, error: roleErr } = await admin
           .from("user_roles")
           .select("role")
           .eq("user_id", user.id);
+        if (roleErr) {
+          return new Response(JSON.stringify({ error: "Forbidden" }), {
+            status: 403,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
         const roleList = (roles ?? []).map((r: any) => r.role);
         const ok = !roleList.includes("observer") && roleList.some((r: string) =>
           r === "admin" || r === "director"
@@ -61,6 +58,13 @@ export async function requireCronOrAdmin(
         });
       }
     } catch { /* fall through to 401 */ }
+  }
+
+  if (!cronSecret) {
+    return new Response(JSON.stringify({ error: "CRON_SECRET not configured" }), {
+      status: 503,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
   return new Response(JSON.stringify({ error: "Unauthorized" }), {

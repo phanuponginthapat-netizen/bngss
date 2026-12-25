@@ -74,9 +74,13 @@ Deno.serve(async (req) => {
       return json({ ok: true, path: body.path, size: Number(meta.size || 0) });
     }
     case "list": {
-      const prefix = typeof body.prefix === "string" && body.prefix ? `${body.prefix.replace(/^\/+/, "")}` : "";
-      const limit = Math.min(Number(body.limit) || 1000, 1000);
-      const offset = Number(body.offset) || 0;
+      const rawPrefix = typeof body.prefix === "string" && body.prefix ? body.prefix.replace(/^\/+/, "") : "";
+      if (rawPrefix && (/[%_\\]/.test(rawPrefix) || rawPrefix.includes(".."))) {
+        return json({ error: "invalid_prefix" }, 400);
+      }
+      const prefix = rawPrefix;
+      const limit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
+      const offset = Math.max(Number(body.offset) || 0, 0);
       let q = admin.from("cold_storage_registry")
         .select("id, file_path, size_bytes, mime_type, offloaded_at, updated_at")
         .eq("bucket_name", BUCKET)
@@ -94,23 +98,38 @@ Deno.serve(async (req) => {
     }
     case "head": {
       if (!validPath(body.path)) return json({ error: "invalid_path" }, 400);
-      const { data: row } = await admin.from("cold_storage_registry")
+      const { data: row, error: headErr } = await admin.from("cold_storage_registry")
         .select("size_bytes, drive_file_id")
         .eq("bucket_name", BUCKET).eq("file_path", body.path).maybeSingle();
+      if (headErr) return json({ error: headErr.message }, 500);
       if (!row?.drive_file_id) return json({ error: "missing" }, 404);
       return json({ size: Number(row.size_bytes || 0) });
     }
     case "delete": {
       const paths = Array.isArray(body.paths) ? body.paths.filter(validPath) : [];
       if (!paths.length || paths.length > 100) return json({ error: "invalid_paths" }, 400);
-      const { data: rows } = await admin.from("cold_storage_registry")
+      const { data: rows, error: selErr } = await admin.from("cold_storage_registry")
         .select("id, file_path, drive_file_id")
         .eq("bucket_name", BUCKET).in("file_path", paths);
+      if (selErr) return json({ error: selErr.message }, 500);
+      const deleted: Array<{ name: string }> = [];
+      const failed: Array<{ name: string; error: string }> = [];
       for (const row of rows || []) {
-        await deleteFile(row.drive_file_id).catch(() => {});
-        await admin.from("cold_storage_registry").delete().eq("id", row.id);
+        try {
+          try {
+            await deleteFile(row.drive_file_id);
+          } catch (e: any) {
+            if (!/404|not\s*found/i.test(String(e?.message || e))) throw e;
+          }
+          const { error: delErr } = await admin.from("cold_storage_registry").delete().eq("id", row.id);
+          if (delErr) throw delErr;
+          deleted.push({ name: row.file_path });
+        } catch (e: any) {
+          failed.push({ name: row.file_path, error: String(e?.message || e) });
+        }
       }
-      return json((rows || []).map((r: any) => ({ name: r.file_path })));
+      if (failed.length > 0) return json({ error: "delete_failed", deleted, failed }, 500);
+      return json(deleted);
     }
     default:
       return json({ error: "unknown_action" }, 400);

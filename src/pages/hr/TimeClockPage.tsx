@@ -73,47 +73,55 @@ const TimeClockPage = () => {
     enabled: !!userId && !isAdmin,
     queryFn: async () => {
       // 1) Try direct match by user_id
-      const { data: byUser } = await supabase.from("personnel").select("*").eq("user_id", userId!).maybeSingle();
+      const { data: byUser, error: byUserErr } = await supabase.from("personnel").select("*").eq("user_id", userId!).maybeSingle();
+      if (byUserErr) throw byUserErr;
       if (byUser) return byUser;
 
       // 2) Fallback: match via profile (employee_code / student_code / email / name)
-      const { data: profile } = await supabase
+      const { data: profile, error: profErr } = await supabase
         .from("profiles")
         .select("employee_code, student_code, google_email, first_name, last_name")
         .eq("id", userId!)
         .maybeSingle();
+      if (profErr) throw profErr;
       if (!profile) return null;
 
       const codes = [profile.employee_code, profile.student_code].filter(Boolean) as string[];
       for (const code of codes) {
-        const { data } = await supabase.from("personnel").select("*").eq("employee_code", code).maybeSingle();
+        const { data, error: codeErr } = await supabase.from("personnel").select("*").eq("employee_code", code).maybeSingle();
+        if (codeErr) throw codeErr;
         if (data) {
           // Auto-link for next time
-          await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          const { error: linkErr } = await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          if (linkErr) console.warn("[TimeClock] auto-link personnel failed", linkErr);
           return data;
         }
       }
       if (profile.google_email) {
-        const { data } = await supabase.from("personnel").select("*").eq("email", profile.google_email).maybeSingle();
+        const { data, error: emailErr } = await supabase.from("personnel").select("*").eq("email", profile.google_email).maybeSingle();
+        if (emailErr) throw emailErr;
         if (data) {
-          await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          const { error: linkErr } = await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          if (linkErr) console.warn("[TimeClock] auto-link personnel failed", linkErr);
           return data;
         }
       }
       if (profile.first_name && profile.last_name) {
-        const { data } = await supabase
+        const { data, error: nameErr } = await supabase
           .from("personnel")
           .select("*")
           .eq("first_name", profile.first_name)
           .eq("last_name", profile.last_name)
           .maybeSingle();
+        if (nameErr) throw nameErr;
         if (data) {
-          await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          const { error: linkErr } = await supabase.from("personnel").update({ user_id: userId! }).eq("id", data.id);
+          if (linkErr) console.warn("[TimeClock] auto-link personnel failed", linkErr);
           return data;
         }
       }
 
-      // 3) Auto-create personnel record from profile so the user is not blocked
+      // 3) Auto-create personnel record from profile only after all lookups succeeded with no match
       if (profile.first_name && profile.last_name) {
         const code = profile.employee_code || `EMP-${userId!.slice(0, 8).toUpperCase()}`;
         const { data: created, error: insErr } = await supabase
@@ -130,7 +138,8 @@ const TimeClockPage = () => {
           })
           .select("*")
           .maybeSingle();
-        if (!insErr && created) return created;
+        if (insErr) throw insErr;
+        if (created) return created;
       }
       return null;
     },
@@ -139,7 +148,8 @@ const TimeClockPage = () => {
   const { data: personnel = [] } = useQuery({
     queryKey: ["personnel"],
     queryFn: async () => {
-      const { data } = await supabase.from("personnel").select("*").eq("status", "active").order("first_name");
+      const { data, error } = await supabase.from("personnel").select("*").eq("status", "active").order("first_name");
+      if (error) throw error;
       return data || [];
     },
   });
@@ -166,11 +176,12 @@ const TimeClockPage = () => {
   const { data: gpsSettings } = useQuery({
     queryKey: ["gps_settings"],
     queryFn: async () => {
-      const { data } = await supabase.from("school_settings").select("*").in("setting_key", [
+      const { data, error } = await supabase.from("school_settings").select("*").in("setting_key", [
         "clock_latitude", "clock_longitude", "clock_radius",
         "clock_in_start", "clock_in_end", "clock_out_start", "clock_out_end", "clock_late_threshold",
         "gps_enforcement_enabled",
       ]);
+      if (error) throw error;
       const map: Record<string, string> = {};
       (data || []).forEach((s: any) => { map[s.setting_key] = s.setting_value; });
       return map;
@@ -400,11 +411,12 @@ const TimeClockPage = () => {
         // For admin scanning, try to get from profile
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) throw new Error("กรุณาเข้าสู่ระบบ");
-        const { data: profile } = await supabase
+        const { data: profile, error: profErr } = await supabase
           .from("profiles")
           .select("employee_code, student_code, first_name, last_name, position_title, department, google_email")
           .eq("id", user.id)
           .maybeSingle();
+        if (profErr) throw profErr;
 
         // ใช้ employee_code ก่อน — ถ้าไม่มีให้ fallback ไปที่ student_code
         // (กรณีบัญชีถูกสร้างผ่าน login code เดียวแล้วเก็บไว้ใน student_code)
@@ -420,27 +432,38 @@ const TimeClockPage = () => {
         }
         let matched: any = personnel.find((p: any) => p.employee_code === code || p.user_id === user.id);
         if (!matched && profile?.first_name && profile?.last_name) {
-          // Auto-create personnel record on first time-clock
-          const { data: created, error: createErr } = await supabase.from("personnel").insert({
-            employee_code: code,
-            first_name: profile.first_name,
-            last_name: profile.last_name,
-            position: (profile as any).position_title || "บุคลากร",
-            department: (profile as any).department || "ทั่วไป",
-            email: (profile as any).google_email || null,
-            status: "active",
-            user_id: user.id,
-          }).select("*").maybeSingle();
-          if (createErr) {
-            setClockError({
-              kind: "other",
-              title: "สร้างข้อมูลบุคลากรไม่สำเร็จ",
-              message: createErr.message || "ไม่สามารถสร้างข้อมูลบุคลากรอัตโนมัติได้ กรุณาติดต่อผู้ดูแลระบบ",
-            });
-            setSaving(false);
-            return;
+          // Verify no personnel record already exists in DB before attempting auto-create
+          const { data: directCheck, error: directErr } = await supabase
+            .from("personnel")
+            .select("*")
+            .or(`user_id.eq.${user.id},employee_code.eq.${code}`)
+            .maybeSingle();
+          if (directErr) throw directErr;
+          if (directCheck) {
+            matched = directCheck;
+          } else {
+            // Auto-create personnel record on first time-clock
+            const { data: created, error: createErr } = await supabase.from("personnel").insert({
+              employee_code: code,
+              first_name: profile.first_name,
+              last_name: profile.last_name,
+              position: (profile as any).position_title || "บุคลากร",
+              department: (profile as any).department || "ทั่วไป",
+              email: (profile as any).google_email || null,
+              status: "active",
+              user_id: user.id,
+            }).select("*").maybeSingle();
+            if (createErr) {
+              setClockError({
+                kind: "other",
+                title: "สร้างข้อมูลบุคลากรไม่สำเร็จ",
+                message: createErr.message || "ไม่สามารถสร้างข้อมูลบุคลากรอัตโนมัติได้ กรุณาติดต่อผู้ดูแลระบบ",
+              });
+              setSaving(false);
+              return;
+            }
+            if (created) matched = created;
           }
-          if (created) matched = created;
         }
         if (!matched) {
           setClockError({
@@ -480,12 +503,13 @@ const TimeClockPage = () => {
     // ใช้วันที่ตามเขตเวลา Asia/Bangkok (กัน clock_date เพี้ยน 1 วันก่อน 07:00)
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
-    // Check if already clocked in today
-    const { data: existing } = await supabase.from("time_clock")
+    // Check if already clocked in today — fail closed on lookup error
+    const { data: existing, error: existingErr } = await supabase.from("time_clock")
       .select("id, clock_in, clock_out")
       .eq("personnel_id", target.id)
       .eq("clock_date", today)
       .maybeSingle();
+    if (existingErr) throw existingErr;
 
     // normalize เป็น HH:MM (settings อาจเก็บเป็น HH:MM:SS)
     const hhmm = (s?: string | null) => (s || "").slice(0, 5);

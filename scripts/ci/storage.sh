@@ -14,6 +14,7 @@ ci_upload() {
   mode="$(printf '%s' "$sign" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("mode",""))')" || mode=""
   case "$url" in http*) ;; *) url="${CI_STORAGE_URL}/storage/v1${url}" ;; esac
   body="$(mktemp)"
+  trap 'rm -f "'"$body"'"; trap - RETURN' RETURN
   if [ "$mode" = "gdrive" ]; then
     code="$(curl -sS -o "$body" -w "%{http_code}" -X PUT -H "Content-Type: $ctype" --data-binary "@${path}" "$url")"
     echo "drive upload ${target} -> HTTP ${code}: $(cat "$body")"

@@ -802,7 +802,7 @@ const TeacherDashboard = () => {
                   <button
                     type="button"
                     key={n.id}
-                    onClick={(e) => { e.stopPropagation(); navigate(`/news/${n.id}`); }}
+                    onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/news/${n.id}`); }}
                     className="w-full text-left flex items-center gap-2 py-1 hover:bg-muted/40 rounded px-1"
                   >
                     <div className="w-1 h-1 rounded-full bg-primary shrink-0" />

@@ -10,42 +10,67 @@ import { bkkDateISO } from "../_shared/thaiDate.ts";
 
 type Period = "day" | "week" | "month" | "term";
 
+function parseISODateUTC(iso: string): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+}
+
+function fmtUTCISO(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function fmtThaiFromISO(iso: string, opts?: Intl.DateTimeFormatOptions): string {
+  return parseISODateUTC(iso).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", ...opts });
+}
+
 function getRange(period: Period, ref: Date) {
-  const d = new Date(ref);
-  const start = new Date(d);
-  const end = new Date(d);
+  const refIso = bkkDateISO(ref);
+  const [y, m, dayNum] = refIso.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1, dayNum, 12, 0, 0));
+  let startIso = refIso;
+  let endIso = refIso;
   let label = "";
   if (period === "day") {
-    label = d.toLocaleDateString("th-TH");
+    label = fmtThaiFromISO(refIso);
   } else if (period === "week") {
-    const day = d.getDay() || 7;
-    start.setDate(d.getDate() - (day - 1));
-    end.setDate(start.getDate() + 6);
-    label = `สัปดาห์ ${start.toLocaleDateString("th-TH")} - ${end.toLocaleDateString("th-TH")}`;
+    const dow = d.getUTCDay() || 7;
+    const s = new Date(d);
+    s.setUTCDate(s.getUTCDate() - (dow - 1));
+    const e = new Date(s);
+    e.setUTCDate(e.getUTCDate() + 6);
+    startIso = fmtUTCISO(s);
+    endIso = fmtUTCISO(e);
+    label = `สัปดาห์ ${fmtThaiFromISO(startIso)} - ${fmtThaiFromISO(endIso)}`;
   } else if (period === "month") {
-    start.setDate(1);
-    end.setMonth(d.getMonth() + 1, 0);
-    label = d.toLocaleDateString("th-TH", { month: "long", year: "numeric" });
+    const s = new Date(Date.UTC(y, m - 1, 1, 12, 0, 0));
+    const e = new Date(Date.UTC(y, m, 0, 12, 0, 0));
+    startIso = fmtUTCISO(s);
+    endIso = fmtUTCISO(e);
+    label = fmtThaiFromISO(refIso, { month: "long", year: "numeric" });
   } else {
-    const m = d.getMonth() + 1;
     if (m >= 5 && m <= 10) {
-      start.setMonth(4, 1); end.setMonth(9, 31);
-      label = `ภาคเรียนที่ 1/${d.getFullYear() + 543}`;
+      startIso = `${y}-05-01`;
+      endIso = `${y}-10-31`;
+      label = `ภาคเรียนที่ 1/${y + 543}`;
     } else if (m >= 11) {
-      start.setMonth(10, 1); end.setFullYear(d.getFullYear() + 1, 3, 30);
-      label = `ภาคเรียนที่ 2/${d.getFullYear() + 543}`;
+      startIso = `${y}-11-01`;
+      endIso = `${y + 1}-04-30`;
+      label = `ภาคเรียนที่ 2/${y + 543}`;
     } else {
-      start.setFullYear(d.getFullYear() - 1, 10, 1); end.setMonth(3, 30);
-      label = `ภาคเรียนที่ 2/${start.getFullYear() + 543}`;
+      startIso = `${y - 1}-11-01`;
+      endIso = `${y}-04-30`;
+      label = `ภาคเรียนที่ 2/${y - 1 + 543}`;
     }
   }
-  const fmt = (x: Date) => bkkDateISO(x);
-  return { start: fmt(start), end: fmt(end), label };
+  return { start: startIso, end: endIso, label };
 }
 
 function bangkokHHMM(d: Date): string {
   return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false,
+    timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23",
   }).format(d);
 }
 
@@ -65,8 +90,13 @@ serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const period: Period = body.period || "day";
     const ref = body.ref_date ? new Date(body.ref_date) : new Date();
+    if (Number.isNaN(ref.getTime())) {
+      return new Response(JSON.stringify({ error: "Invalid ref_date" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     let r = body.start && body.end
-      ? { start: body.start, end: body.end, label: body.label || `${body.start} - ${body.end}` }
+      ? { start: String(body.start), end: String(body.end), label: body.label || `${body.start} - ${body.end}` }
       : getRange(period, ref);
     const broadcast = body.broadcast !== false;
 
@@ -78,6 +108,21 @@ serve(async (req) => {
       if(error || !term) throw new Error("Term calendar unavailable");
       r = {start:term.start_date,end:term.end_date,label:`ภาคเรียน ${term.semester}/${term.academic_year_be}`};
     }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.start) || !/^\d{4}-\d{2}-\d{2}$/.test(r.end) || r.start > r.end) {
+      return new Response(JSON.stringify({ error: "Invalid date range" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const startUtc = parseISODateUTC(r.start);
+    const endUtc = parseISODateUTC(r.end);
+    const spanDays = Math.round((endUtc.getTime() - startUtc.getTime()) / 86400000) + 1;
+    if (spanDays > 366) {
+      return new Response(JSON.stringify({ error: "Date range exceeds 366 days" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const {data: settingRows, error: settingsError} = await sb.from("school_settings").select("setting_key,setting_value").in("setting_key", ["clock_late_threshold", "clock_in_end"]);
     if(settingsError) throw settingsError;
     const settings = Object.fromEntries((settingRows ?? []).map(row=>[row.setting_key,row.setting_value]));
@@ -88,10 +133,10 @@ serve(async (req) => {
       readDigestRows<any>((a,b)=>sb.from("attendance").select("student_id,status,attendance_date").is("subject_id",null).gte("attendance_date",r.start).lte("attendance_date",r.end).order("id").range(a,b)),
     ]);
 
-    // วันที่ในช่วง
+    // วันที่ในช่วง (UTC noon ป้องกัน timezone drift)
     const dates: string[] = [];
-    for (let d = new Date(r.start); d <= new Date(r.end); d.setDate(d.getDate() + 1)) {
-      dates.push(bkkDateISO(d));
+    for (let d = new Date(startUtc); d <= endUtc; d.setUTCDate(d.getUTCDate() + 1)) {
+      dates.push(fmtUTCISO(d));
     }
 
     // รวมต่อชั้น (รวมทั้งช่วง)
@@ -102,9 +147,11 @@ serve(async (req) => {
       const n = s.classrooms?.name || "-";
       return n && n !== g ? `${g}/${n}` : g;
     };
+    const today = bkkDateISO(new Date());
+    const nowClock = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23" });
     const statusesByDate = new Map(dates.map(date => {
       const statuses = resolveDigestStatuses(attendance.filter(a=>a.attendance_date===date),logs.filter(l=>l.scan_date===date),threshold);
-      if(date<=bkkDateISO(new Date())) markMissingAsAbsent(statuses,students.map(s=>s.id),date<bkkDateISO(new Date())?"23:59:59":new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Bangkok",hour12:false}),settings.clock_in_end||threshold);
+      if(date<=today) markMissingAsAbsent(statuses,students.map(s=>s.id),date<today?"23:59:59":nowClock,settings.clock_in_end||threshold);
       return [date,statuses] as const;
     }));
     for (const s of (students || []) as any[]) {
@@ -161,8 +208,6 @@ serve(async (req) => {
     ), sep, `${pad("รวม", 8)}${pad(String(sum.male), 6)}${pad(String(sum.female), 6)}${pad(String(sum.arrived), 6)}${pad(String(sum.late), 6)}${pad(String(sum.absent), 6)}`];
     const tableText = "<pre>" + lines.join("\n") + "</pre>";
 
-    // สร้าง CardV2 เอง (ส่งตรงไปยัง webhook ผ่าน notify-google-chat ใช้ buildCardV2 ภายใน
-    // แต่เราต้องการตารางใหญ่ → ส่งเป็น message ผ่าน notify-google-chat ก็พอ)
     const title = `📊 สรุปการสแกนเข้าโรงเรียน (${periodLabel})`;
     const fields = {
       "ช่วงเวลา": r.label,
@@ -180,16 +225,22 @@ serve(async (req) => {
 
     const message = `${tableText}`;
 
-    const { data: notifyData } = await notifyGChat({
-      title, message,
-      severity: "info",
-      notification_type: "face_scan",
-      fields,
-    });
+    let notifyOk = true;
+    let notifyData: any = { skipped: true };
+    if (broadcast) {
+      const gchatRes = await notifyGChat({
+        title, message,
+        severity: "info",
+        notification_type: "face_scan",
+        fields,
+      });
+      notifyOk = gchatRes.ok;
+      notifyData = gchatRes.data;
+    }
 
     return new Response(
-      JSON.stringify({ ok: true, period, range: r, stats: { rows, sum, pct }, gchat: notifyData }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      JSON.stringify({ ok: notifyOk, period, range: r, stats: { rows, sum, pct }, gchat: notifyData }),
+      { status: notifyOk ? 200 : 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e: any) {
     console.error("face-scan-summary error:", e);

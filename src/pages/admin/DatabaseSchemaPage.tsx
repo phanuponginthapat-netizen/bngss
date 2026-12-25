@@ -7,9 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Loader2, Database, Download, Copy, ExternalLink, BookOpen, RefreshCw } from "lucide-react";
+import { Loader2, Database, Download, Copy, BookOpen, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { getBackendConfig } from "@/lib/runtimeConfig";
+import { todayBangkok } from "@/lib/dateBE";
 
 
 type Column = { name: string; type: string; nullable: string; default: string | null };
@@ -54,9 +55,9 @@ export default function DatabaseSchemaPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `bngss-schema-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `bngss-schema-${todayBangkok()}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -181,19 +182,15 @@ wall-media, padlet-media, documents ...`}
             <CardHeader>
               <CardTitle className="text-lg flex items-center justify-between">
                 🧰 Edge Functions
-                <Button asChild variant="ghost" size="sm">
-                  <a href="/docs/DATABASE-API-GUIDE.md" target="_blank" rel="noreferrer">
-                    <ExternalLink className="w-4 h-4 mr-1" /> คู่มือฉบับเต็ม
-                  </a>
-                </Button>
+                <code className="text-xs font-normal text-muted-foreground">docs/DATABASE-API-GUIDE.md</code>
               </CardTitle>
             </CardHeader>
             <CardContent className="text-sm space-y-1">
-              <div><code>system-backup</code> — export ข้อมูลทั้งระบบ</div>
-              <div><code>system-restore</code> — นำเข้า backup</div>
+              <div><code>system-backup</code> — <span className="text-muted-foreground">(ถูกนำออกแล้วในโหมด cloud-only)</span></div>
+              <div><code>system-restore</code> — <span className="text-muted-foreground">(ถูกนำออกแล้วในโหมด cloud-only)</span></div>
               <div><code>upload-cms-image</code> — อัปโหลดไฟล์</div>
               <div><code>attendance-digest</code> — สร้างรายงานสแกน QuickChart</div>
-              <div><code>district-outbox-worker</code> — feed ไปเขตพื้นที่</div>
+              <div><code>district-outbox-worker</code> — <span className="text-muted-foreground">(ถูกนำออกแล้ว — ยกเลิกโมดูล district hub)</span></div>
               <div className="text-xs text-muted-foreground mt-2">
                 Endpoint: <code>{PROJECT_URL}/functions/v1/&lt;name&gt;</code>
               </div>

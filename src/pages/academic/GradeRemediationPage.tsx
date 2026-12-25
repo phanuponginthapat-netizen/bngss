@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { AlertTriangle, Megaphone, Wrench, ClipboardCheck, Printer, Upload, Calendar, CheckCircle2 } from "lucide-react";
 import { GRADE_REMEDIATION_TYPES, REMEDIATION_STATUS, STATUS_COLOR, GRADE_LABEL } from "@/lib/gradeRemediation";
+import { addDaysBkkISO } from "@/lib/dateBE";
 import { notifyGradeRemediationAnnounced, notifyGradeRemediationBatchAnnounced, notifyGradeRemediationFix, notifyGradeRemediationRetakeScheduled } from "@/lib/notificationTriggers";
 
 type Remediation = {
@@ -206,7 +207,7 @@ export default function GradeRemediationPage() {
 
   const openRetake = (it: Remediation) => {
     setRetakeItem(it);
-    setRetakeDate(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+    setRetakeDate(addDaysBkkISO(3));
     setRetakeOpen(true);
   };
   const submitRetake = async () => {
@@ -214,7 +215,8 @@ export default function GradeRemediationPage() {
     const { error } = await (supabase as any).from("remediation_sessions").insert({ remediation_id: retakeItem.id, session_date: retakeDate, result: "รอผล" });
     if (error) toast.error(error.message);
     else {
-      await (supabase as any).from("grade_remediation").update({ status: "รอสอบแก้" }).eq("id", retakeItem.id);
+      const { error: updErr } = await (supabase as any).from("grade_remediation").update({ status: "รอสอบแก้" }).eq("id", retakeItem.id);
+      if (updErr) { toast.error(updErr.message); return; }
       toast.success(L("นัดสอบแก้แล้ว", "Retake scheduled"));
       notifyGradeRemediationRetakeScheduled({
         studentId: retakeItem.student_id,

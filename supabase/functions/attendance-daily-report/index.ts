@@ -6,18 +6,13 @@ import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 import { corsHeadersWithCron as corsHeaders } from "../_shared/cors.ts";
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { notifyGChat } from "../_shared/fanout.ts";
+import { readDigestRows, resolveDigestStatuses, markMissingAsAbsent } from "../_shared/attendanceDigest.ts";
+import { bkkDateISO } from "../_shared/thaiDate.ts";
 
 const GRADE_ORDER = ["ป.1","ป.2","ป.3","ป.4","ป.5","ป.6","ม.1","ม.2","ม.3","ม.4","ม.5","ม.6"];
 
-function bangkokToday(): string {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
-  });
-  return fmt.format(new Date());
-}
-
-type Cell = { total: number; present: number; absent: number; late: number; leave: number };
-const newCell = (): Cell => ({ total: 0, present: 0, absent: 0, late: 0, leave: 0 });
+type Cell = { total: number; present: number; absent: number; late: number; leave: number; unrecorded: number };
+const newCell = (): Cell => ({ total: 0, present: 0, absent: 0, late: 0, leave: 0, unrecorded: 0 });
 
 function pad(s: string | number, w: number, right = false) {
   const str = String(s);
@@ -34,35 +29,60 @@ serve(async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const targetDate: string = body.date || bangkokToday();
+    const today = bkkDateISO(new Date());
+    const targetDate: string = body.date || today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      return new Response(JSON.stringify({ error: "Invalid date format" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const sendChat: boolean = body.send_chat !== false;
     const sendNotif: boolean = body.send_notification !== false;
 
     const sb = makeAdmin();
 
-    // 1) นักเรียน active
-    const { data: students, error: stuErr } = await sb
-      .from("students")
-      .select("id, gender, classroom_id, classrooms!students_classroom_id_fkey(grade_level)")
-      .eq("status", "active");
-    if (stuErr) throw stuErr;
+    const { data: settingRows, error: settingsError } = await sb
+      .from("school_settings")
+      .select("setting_key,setting_value")
+      .in("setting_key", ["clock_late_threshold", "clock_in_end"]);
+    if (settingsError) throw settingsError;
+    const settings = Object.fromEntries((settingRows ?? []).map((row: any) => [row.setting_key, row.setting_value]));
+    const threshold = settings.clock_late_threshold || "08:30";
+    const checkInEnd = settings.clock_in_end || threshold;
 
-    // 2) attendance ของวัน
-    const { data: atts, error: attErr } = await sb
-      .from("attendance")
-      .select("student_id, status")
-      .eq("attendance_date", targetDate)
-      .is("subject_id", null);
-    if (attErr) throw attErr;
+    // 1) นักเรียน active + 2) attendance + 3) face_scan_logs (แบ่งหน้าครบทุกแถว)
+    const [students, atts, scans] = await Promise.all([
+      readDigestRows<any>((a, b) =>
+        sb.from("students")
+          .select("id, gender, classroom_id, classrooms!students_classroom_id_fkey(grade_level)")
+          .eq("status", "active")
+          .order("id", { ascending: true })
+          .range(a, b)
+      ),
+      readDigestRows<any>((a, b) =>
+        sb.from("attendance")
+          .select("student_id, status")
+          .eq("attendance_date", targetDate)
+          .is("subject_id", null)
+          .order("id", { ascending: true })
+          .range(a, b)
+      ),
+      readDigestRows<any>((a, b) =>
+        sb.from("face_scan_logs")
+          .select("student_id, scan_time, created_at, scan_type")
+          .eq("scan_date", targetDate)
+          .in("scan_type", ["entry", "assembly"])
+          .order("id", { ascending: true })
+          .range(a, b)
+      ),
+    ]);
 
-    // map: latest status per student (priority: present > late > leave > absent — present wins)
-    const statusOf = new Map<string, string>();
-    const priority: Record<string, number> = { present: 4, late: 3, leave: 2, absent: 1 };
-    for (const a of (atts || []) as any[]) {
-      const prev = statusOf.get(a.student_id);
-      if (!prev || (priority[a.status] || 0) > (priority[prev] || 0)) {
-        statusOf.set(a.student_id, a.status);
-      }
+    const statusOf = resolveDigestStatuses(atts, scans, threshold);
+    if (targetDate <= today) {
+      const nowClock = targetDate < today
+        ? "23:59:59"
+        : new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23" });
+      markMissingAsAbsent(statusOf, students.map((s: any) => s.id), nowClock, checkInEnd);
     }
 
     // 3) จัดกลุ่ม grade x gender
@@ -76,19 +96,20 @@ serve(async (req) => {
     const totalM = newCell();
     const totalF = newCell();
 
-    for (const s of (students || []) as any[]) {
+    for (const s of students) {
       const grade = s.classrooms?.grade_level || "ไม่ระบุ";
       const row = ensure(grade);
       const cell = s.gender === "ชาย" ? row.male : s.gender === "หญิง" ? row.female : row.other;
       const bucket = s.gender === "ชาย" ? totalM : s.gender === "หญิง" ? totalF : null;
 
       cell.total++; total.total++; if (bucket) bucket.total++;
-      const st = statusOf.get(s.id);
+      const st = statusOf.get(s.id) ?? "unrecorded";
       const key = st === "present" ? "present"
         : st === "late" ? "late"
-        : st === "leave" ? "leave"
-        : "absent";
-      (cell as any)[key]++; (total as any)[key]++; if (bucket) (bucket as any)[key]++;
+        : st === "leave" || st === "sick" ? "leave"
+        : st === "absent" ? "absent"
+        : "unrecorded";
+      cell[key]++; total[key]++; if (bucket) bucket[key]++;
     }
 
     // 4) สร้างตาราง (เรียง grade ตาม GRADE_ORDER)
@@ -112,13 +133,14 @@ serve(async (req) => {
         late: r.male.late + r.female.late + r.other.late,
         leave: r.male.leave + r.female.leave + r.other.leave,
         absent: r.male.absent + r.female.absent + r.other.absent,
+        unrecorded: r.male.unrecorded + r.female.unrecorded + r.other.unrecorded,
       }),20,true)}`;
     });
 
     const grandRow = `${pad("รวม",8)}│${pad(fmtCell(totalM),18,true)}│${pad(fmtCell(totalF),18,true)}│${pad(fmtTot(total),20,true)}`;
 
     const dateTH = new Date(targetDate + "T00:00:00+07:00").toLocaleDateString("th-TH", {
-      weekday: "long", day: "numeric", month: "long", year: "numeric",
+      timeZone: "Asia/Bangkok", weekday: "long", day: "numeric", month: "long", year: "numeric",
     });
 
     const pct = total.total > 0 ? Math.round(((total.present + total.late) / total.total) * 100) : 0;
@@ -126,21 +148,23 @@ serve(async (req) => {
     const tableText = ["📋 สรุปการมาโรงเรียน (มา/สาย/ลา/ขาด)",
       "```", head, sub, sep, ...rows, sep, grandRow, "```"].join("\n");
 
-    const summary = [
+    const summaryLines = [
       `📅 ${dateTH}`,
       `👥 นักเรียนทั้งหมด ${total.total} คน`,
       `✅ มาเรียน ${total.present + total.late} คน (${pct}%) — ตรงเวลา ${total.present} • สาย ${total.late}`,
-      `🏖️ ลา ${total.leave} คน  •  ❌ ขาด ${total.absent} คน`,
+      `🏖️ ลา ${total.leave} คน  •  ❌ ขาด ${total.absent} คน${total.unrecorded > 0 ? `  •  ⏳ ยังไม่บันทึก ${total.unrecorded} คน` : ""}`,
       `👦 ชาย: มา ${totalM.present + totalM.late}/${totalM.total} • ขาด ${totalM.absent}`,
       `👧 หญิง: มา ${totalF.present + totalF.late}/${totalF.total} • ขาด ${totalF.absent}`,
-    ].join("\n");
+    ];
+    const summary = summaryLines.join("\n");
 
     const fullMessage = `${summary}\n\n${tableText}`;
 
     // 5) แจ้ง admin ในระบบ
     let notifCount = 0;
     if (sendNotif) {
-      const { data: admins } = await sb.from("user_roles").select("user_id").in("role", ["admin","director"]);
+      const { data: admins, error: adminsErr } = await sb.from("user_roles").select("user_id").in("role", ["admin","director"]);
+      if (adminsErr) throw adminsErr;
       const ids = Array.from(new Set((admins || []).map((a: any) => a.user_id).filter(Boolean)));
       if (ids.length > 0) {
         const rows = ids.map((uid) => ({
@@ -152,14 +176,14 @@ serve(async (req) => {
           reference_id: null,
         }));
         const { error: nErr } = await sb.from("notifications").insert(rows);
-        if (!nErr) notifCount = ids.length;
+        if (nErr) throw nErr;
+        notifCount = ids.length;
       }
     }
 
     // 6) Google Chat
-    let chatResult: any = { skipped: true };
+    let chatResult: any = { ok: true, skipped: true };
     if (sendChat) {
-      // ส่งผ่าน notify-google-chat function (Card V2 + monospace table ใน description)
       const fields: Record<string, string> = {
         "นักเรียนทั้งหมด": `${total.total} คน`,
         "มาเรียน": `${total.present + total.late} (${pct}%)`,
@@ -167,11 +191,11 @@ serve(async (req) => {
         "สาย": `${total.late}`,
         "ลา": `${total.leave}`,
         "ขาด": `${total.absent}`,
+        "ยังไม่บันทึก": `${total.unrecorded}`,
         "ชาย (มา/ทั้งหมด)": `${totalM.present + totalM.late}/${totalM.total}`,
         "หญิง (มา/ทั้งหมด)": `${totalF.present + totalF.late}/${totalF.total}`,
       };
 
-      // ตารางสำหรับ Google Chat (ใช้ <font face="monospace">)
       const chatTable = `<font face="monospace">${[head, sub, sep, ...rows, sep, grandRow].join("\n")}</font>`;
 
       chatResult = await notifyGChat({
@@ -183,15 +207,16 @@ serve(async (req) => {
       });
     }
 
+    const ok = !sendChat || chatResult?.ok !== false;
     return new Response(JSON.stringify({
-      ok: true,
+      ok,
       date: targetDate,
       totals: { ...total, male: totalM, female: totalF, percent: pct },
       by_grade: grades.map((g) => ({ grade: g, ...grid.get(g)! })),
       notified_admins: notifCount,
       chat: chatResult,
       preview: fullMessage,
-    }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }), { status: ok ? 200 : 502, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e: any) {
     console.error("attendance-daily-report error:", e);
     return new Response(JSON.stringify({ error: e.message }), {

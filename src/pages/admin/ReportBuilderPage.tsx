@@ -10,11 +10,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Download, Loader2, FileSpreadsheet } from "lucide-react";
+import { todayBangkok } from "@/lib/dateBE";
 
 const DATA_SOURCES = [
-  { value: "students", label: "นักเรียน", table: "students", columns: ["id", "student_code", "first_name", "last_name", "grade_level", "classroom_id", "gender", "date_of_birth"] },
-  { value: "attendance", label: "การเข้าแถว", table: "student_attendance", columns: ["id", "student_id", "attendance_date", "status", "period", "note"] },
-  { value: "scores", label: "ผลการเรียน", table: "student_scores", columns: ["id", "student_id", "subject", "score", "academic_year", "semester", "grade_level"] },
+  { value: "students", label: "นักเรียน", table: "students", columns: ["id", "student_code", "first_name", "last_name", "classroom_id", "gender", "date_of_birth", "status"] },
+  { value: "attendance", label: "การเข้าแถว", table: "attendance", columns: ["id", "student_id", "attendance_date", "status", "period", "notes", "academic_year", "semester", "subject_id", "late_minutes"] },
+  { value: "scores", label: "ผลการเรียน", table: "student_scores", columns: ["id", "student_code", "student_name", "subject_id", "assignment_score", "midterm_score", "final_score", "attendance_score", "total_score", "grade", "grade_point", "academic_year", "semester"] },
   { value: "personnel", label: "บุคลากร", table: "personnel", columns: ["id", "employee_code", "first_name", "last_name", "position", "department", "phone"] },
 ];
 
@@ -47,30 +48,61 @@ export default function ReportBuilderPage() {
   const selectAllCols = () => setSelectedCols([...currentSource.columns]);
   const clearCols = () => setSelectedCols([]);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, error } = useQuery({
     queryKey: ["report-builder", source, dateFrom, dateTo, gradeLevel],
     queryFn: async () => {
+      let classroomIds: string[] | null = null;
+      let gradeStudentIds: string[] | null = null;
+      let gradeStudentCodes: string[] | null = null;
+
+      if (gradeLevel !== "all" && (source === "students" || source === "attendance" || source === "scores")) {
+        const { data: clsData, error: clsErr } = await supabase
+          .from("classrooms")
+          .select("id")
+          .eq("grade_level", gradeLevel);
+        if (clsErr) throw clsErr;
+        classroomIds = (clsData || []).map((c) => c.id);
+        if (classroomIds.length === 0) return [];
+
+        if (source === "attendance" || source === "scores") {
+          const { data: stData, error: stErr } = await supabase
+            .from("students")
+            .select("id, student_code")
+            .in("classroom_id", classroomIds);
+          if (stErr) throw stErr;
+          gradeStudentIds = (stData || []).map((s) => s.id).filter(Boolean);
+          gradeStudentCodes = (stData || []).map((s) => s.student_code).filter(Boolean) as string[];
+          if (source === "attendance" && gradeStudentIds.length === 0) return [];
+          if (source === "scores" && gradeStudentCodes.length === 0) return [];
+        }
+      }
+
       let q = (supabase.from(currentSource.table as any) as any).select("*").limit(500);
 
-      if (source === "students" && gradeLevel !== "all") {
-        q = q.eq("grade_level" as any, gradeLevel);
+      if (source === "students" && classroomIds) {
+        q = q.in("classroom_id" as any, classroomIds);
       }
-      if (source === "attendance" && dateFrom) {
-        q = q.gte("attendance_date" as any, dateFrom);
-      }
-      if (source === "attendance" && dateTo) {
-        q = q.lte("attendance_date" as any, dateTo);
+      if (source === "attendance") {
+        if (gradeStudentIds) q = q.in("student_id" as any, gradeStudentIds);
+        if (dateFrom) q = q.gte("attendance_date" as any, dateFrom);
+        if (dateTo) q = q.lte("attendance_date" as any, dateTo);
       }
       if (source === "scores") {
-        if (gradeLevel !== "all") q = q.eq("grade_level" as any, gradeLevel);
-        if (dateFrom) q = q.gte("academic_year" as any, Number(dateFrom));
+        if (gradeStudentCodes) q = q.in("student_code" as any, gradeStudentCodes);
+        if (dateFrom) {
+          const rawYear = Number(dateFrom);
+          if (Number.isFinite(rawYear) && rawYear > 0) {
+            const ceYear = rawYear > 2400 ? rawYear - 543 : rawYear;
+            q = q.gte("academic_year" as any, ceYear);
+          }
+        }
       }
       if (source === "personnel" && gradeLevel !== "all") {
         q = q.eq("department" as any, gradeLevel);
       }
 
-      const { data, error } = await q;
-      if (error) throw error;
+      const { data, error: qErr } = await q;
+      if (qErr) throw qErr;
       return (data || []) as Record<string, unknown>[];
     },
   });
@@ -82,9 +114,9 @@ export default function ReportBuilderPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `report_${source}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `report_${source}_${todayBangkok()}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -195,6 +227,8 @@ export default function ReportBuilderPage() {
         <CardContent>
           {isLoading ? (
             <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>
+          ) : error ? (
+            <p role="alert" className="text-center text-destructive py-12">โหลดข้อมูลไม่สำเร็จ: {(error as any)?.message || "กรุณาลองใหม่"}</p>
           ) : rows.length === 0 ? (
             <p className="text-center text-muted-foreground py-12">ไม่มีข้อมูล</p>
           ) : (

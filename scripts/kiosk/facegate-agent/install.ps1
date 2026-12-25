@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 #  FaceGate Setup for Windows (x64)
 #  - ติดตั้ง Python + ไลบรารีตรวจใบหน้า (ArcFace/ONNX)
 #  - ติดตั้งตัวโปรแกรม FaceGate ลงเครื่อง
@@ -12,6 +12,8 @@
 
 $ErrorActionPreference = "Stop"
 if (-not $env:FACEGATE_CLOUD_URL) { $env:FACEGATE_CLOUD_URL = "__CLOUD_URL__" }
+$env:FACEGATE_CLOUD_URL = $env:FACEGATE_CLOUD_URL.TrimEnd("/")
+$siteUrl = if ($env:FACEGATE_SITE_URL) { $env:FACEGATE_SITE_URL.TrimEnd("/") } elseif ($env:FACEGATE_CLOUD_URL -match "/functions/v1$") { "https://bngss.lovable.app" } else { $env:FACEGATE_CLOUD_URL }
 if (-not $env:FACEGATE_DEVICE_KEY) { $env:FACEGATE_DEVICE_KEY = "__DEVICE_KEY__" }
 if ($env:FACEGATE_DEVICE_KEY -in @("__DEVICE_KEY__", "", "รหัสเครื่อง")) {
   $env:FACEGATE_DEVICE_KEY = Read-Host "ใส่รหัสเครื่อง (Device Key) จากหน้าหลังบ้าน"
@@ -55,7 +57,7 @@ if ($scriptDir -and (Test-Path (Join-Path $scriptDir "agent.py")) -and (Test-Pat
   if (Test-Path (Join-Path $scriptDir "README.md")) { Copy-Item (Join-Path $scriptDir "README.md") $root -Force }
 } else {
   $zip = Join-Path $env:TEMP "facegate-agent.zip"
-  $zipUrl = if ($env:FACEGATE_ZIP_URL) { $env:FACEGATE_ZIP_URL } else { "$($env:FACEGATE_CLOUD_URL)/downloads/facegate-agent-installer.zip" }
+  $zipUrl = if ($env:FACEGATE_ZIP_URL) { $env:FACEGATE_ZIP_URL } else { "$siteUrl/downloads/facegate-agent-installer.zip" }
   Invoke-WebRequest $zipUrl -OutFile $zip
   $tmp = Join-Path $env:TEMP ("facegate-agent-" + [Guid]::NewGuid().ToString("N"))
   Expand-Archive -Path $zip -DestinationPath $tmp -Force
@@ -83,22 +85,28 @@ $vpyw = Join-Path $venv "Scripts\pythonw.exe"
 
 Write-Host "[4/5] สร้างตัวเปิดโปรแกรม..." -ForegroundColor Cyan
 $run = Join-Path $root "FaceGate.bat"
-@"
+$batCloud = $env:FACEGATE_CLOUD_URL.Replace('%', '%%').Replace('"', '')
+$batSite = $siteUrl.Replace('%', '%%').Replace('"', '')
+$batKey = $env:FACEGATE_DEVICE_KEY.Replace('%', '%%').Replace('"', '')
+$batContent = @"
 @echo off
-set FACEGATE_CLOUD_URL=$($env:FACEGATE_CLOUD_URL)
-set FACEGATE_DEVICE_KEY=$($env:FACEGATE_DEVICE_KEY)
+chcp 65001 >nul
+set "FACEGATE_CLOUD_URL=$batCloud"
+set "FACEGATE_SITE_URL=$batSite"
+set "FACEGATE_DEVICE_KEY=$batKey"
 cd /d "$root"
-tasklist /fi "imagename eq pythonw.exe" | find /i "pythonw.exe" >nul || start "" "$vpyw" agent.py
+powershell -NoProfile -Command "if (-not @(Get-CimInstance Win32_Process -Filter 'Name=''pythonw.exe''' -ErrorAction SilentlyContinue).Where({ `$_.ExecutablePath -eq '$($vpyw.Replace("'", "''"))' -or `$_.CommandLine -like '*$($root.Replace("'", "''"))*agent.py*' }).Count) { exit 1 }" >nul 2>&1 || start "" "$vpyw" agent.py
 timeout /t 6 /nobreak >nul
-set BROWSER=
-if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set BROWSER=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe
-if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set BROWSER=%ProgramFiles%\Google\Chrome\Application\chrome.exe
+set "BROWSER="
+if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "BROWSER=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "BROWSER=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 if defined BROWSER (
-  start "" "%BROWSER%" --kiosk "%FACEGATE_CLOUD_URL%/kiosk" --autoplay-policy=no-user-gesture-required --use-fake-ui-for-media-stream --disable-background-timer-throttling
+  start "" "%BROWSER%" --kiosk "%FACEGATE_SITE_URL%/kiosk" --autoplay-policy=no-user-gesture-required --use-fake-ui-for-media-stream --disable-background-timer-throttling
 ) else (
-  start "" "%FACEGATE_CLOUD_URL%/kiosk"
+  start "" "%FACEGATE_SITE_URL%/kiosk"
 )
-"@ | Set-Content -Encoding OEM $run
+"@
+[System.IO.File]::WriteAllText($run, $batContent.Replace("`n", "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 
 $ws = New-Object -ComObject WScript.Shell
 foreach ($dir in @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Startup"))) {
@@ -121,5 +129,5 @@ Write-Host ""
 Write-Host "==============================================" -ForegroundColor Green
 Write-Host " ติดตั้งเสร็จแล้ว"                                -ForegroundColor Green
 Write-Host " เปิดโปรแกรมได้จากไอคอน FaceGate บนเดสก์ท็อป"    -ForegroundColor Green
-Write-Host " หน้าสแกน: $($env:FACEGATE_CLOUD_URL)/kiosk"      -ForegroundColor Green
+Write-Host " หน้าสแกน: $siteUrl/kiosk"                        -ForegroundColor Green
 Write-Host "==============================================" -ForegroundColor Green

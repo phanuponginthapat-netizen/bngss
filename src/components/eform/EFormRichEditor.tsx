@@ -502,7 +502,7 @@ export const useEFormTableResize = (editor: any, onHtmlChange: (html: string) =>
           const h = parseFloat(drag.table.style.height || `${drag.wrapper.getBoundingClientRect().height / drag.scale}`);
           commitTableSize(drag.wrapper, drag.table, w, h);
         }
-        onHtmlChange(editor.getHTML());
+        if (!editor.isDestroyed && editor.schema) onHtmlChange(editor.getHTML());
         drag = null;
         dom.style.cursor = "";
         document.body.style.cursor = "";
@@ -765,7 +765,7 @@ const EFormRichEditor = ({ html, onChange, fontFamily = 'Sarabun', fontSizePt: i
       },
     },
     onUpdate: ({ editor }) => {
-      if (!readOnlyRef.current) onChange(editor.getHTML());
+      if (!readOnlyRef.current && !editor.isDestroyed && editor.schema) onChange(editor.getHTML());
     },
   });
   editorRef.current = editor;
@@ -785,7 +785,7 @@ const EFormRichEditor = ({ html, onChange, fontFamily = 'Sarabun', fontSizePt: i
 
   // sync เนื้อหาเข้า editor เมื่อเปิด eform ใหม่/เปลี่ยน template (ไม่งั้นจะค้างของเก่า หรือว่างตอนเปิดครั้งแรก)
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed || !editor.schema) return;
     const incoming = normalizeEditorHtml(html || "");
     if (incoming !== editor.getHTML()) {
       editor.commands.setContent(incoming || "<p></p>", { emitUpdate: false });

@@ -113,6 +113,7 @@ export function createDriveFirstStorage(client: SupabaseClient<any>) {
   };
 
   return {
+    listBuckets: async () => ({ data: [], error: null }),
     from(bucket: string) {
       const b = String(bucket || "").trim();
       return {

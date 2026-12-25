@@ -192,12 +192,15 @@ const FaceRegisterTab = () => {
   };
 
   const captureShot = async () => {
-    if (!videoRef.current || !modelReady || !studentId || shots.length >= MAX_ENROLLMENT_PHOTOS) return;
+    const initialVideo = videoRef.current;
+    if (!initialVideo || !initialVideo.videoWidth || !initialVideo.videoHeight || !modelReady || !studentId || shots.length >= MAX_ENROLLMENT_PHOTOS) return;
     setBusy(true);
     try {
-      const det = await detectEnrollmentFace(videoRef.current);
+      const det = await detectEnrollmentFace(initialVideo);
       if (!det) { setLastQuality(null); toast.error("ไม่พบใบหน้าในภาพ"); return; }
-      const q = assessFaceQuality(videoRef.current, det, "register");
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      const q = assessFaceQuality(video, det, "register");
       setLastQuality(q);
       if (!q.ok) {
         toast.error("คุณภาพภาพไม่ผ่านมาตรฐาน", { description: q.reasons[0] });
@@ -206,11 +209,11 @@ const FaceRegisterTab = () => {
       const sampleError = faceSampleError(det.descriptor, shots.map(s=>s.desc));
       if (sampleError || !det.descriptor) { toast.error(sampleError || 'อ่านใบหน้าไม่สำเร็จ'); return; }
       const canvas = document.createElement("canvas");
-      canvas.width = videoRef.current.videoWidth;
-      canvas.height = videoRef.current.videoHeight;
-      canvas.getContext("2d")?.drawImage(videoRef.current, 0, 0);
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d")?.drawImage(video, 0, 0);
       const descriptor = det.descriptor;
-      const texture = computeFaceTexture(videoRef.current, det.landmarks);
+      const texture = computeFaceTexture(video, det.landmarks);
       setShots((s) => [...s, { points: fivePointsFromLandmarks68(det.landmarks), canvas, desc: descriptor, texture, source: "camera", quality: q }]);
     } catch (error) { toast.error(error instanceof Error ? error.message : 'ถ่ายใบหน้าไม่สำเร็จ'); } finally { setBusy(false); }
   };

@@ -27,7 +27,7 @@ export function resolveDigestStatuses(
   for (const [id, time] of earliest) {
     // Saved school attendance remains authoritative for present/late; scans rescue absent/missing records.
     if (["present", "late"].includes(statuses.get(id) ?? "")) continue;
-    const clock = time.toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const clock = time.toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
     statuses.set(id, clock > cutoff ? "late" : "present");
   }
   return statuses;

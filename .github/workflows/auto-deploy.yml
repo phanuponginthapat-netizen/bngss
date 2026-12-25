@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - id: filter
         run: |
           set -e
@@ -46,7 +46,7 @@ jobs:
           has() { echo "$CHANGED" | grep -qE "$1" && echo true || echo false; }
           echo "db=$(has '^supabase/migrations/')"                                   >> "$GITHUB_OUTPUT"
           echo "functions=$(has '^supabase/(functions/|config\.toml)')"              >> "$GITHUB_OUTPUT"
-          echo "web=$(has '^(src/|public/|index\.html|package(-lock)?\.json|vite\.config\.ts|vercel\.json|tailwind\.config\.ts)')" >> "$GITHUB_OUTPUT"
+          echo "web=$(has '^(src/|public/|index\.html|package(-lock)?\.json|bun\.lockb?|tsconfig.*\.json|postcss\.config\..*|vite\.config\.ts|vercel\.json|tailwind\.config\.ts)')" >> "$GITHUB_OUTPUT"
 
   web:
     needs: changes

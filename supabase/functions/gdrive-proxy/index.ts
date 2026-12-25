@@ -60,6 +60,15 @@ Deno.serve(async (req) => {
       return json({ error: "path required" }, 400);
     }
 
+    const upperMethod = String(method || "GET").toUpperCase();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod) || upload_url) {
+      const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", user.id);
+      if (roleErr) return json({ error: "role_check_failed" }, 500);
+      if ((roleRows ?? []).some((r: any) => r.role === "observer")) {
+        return json({ error: "observer_read_only" }, 403);
+      }
+    }
+
     // โหมด standalone: ต่อ Google API โดยตรงด้วย access token ของผู้ใช้
     let nativeAccessToken: string | null = null;
     if (isNative) {
@@ -119,10 +128,15 @@ Deno.serve(async (req) => {
       "Authorization": `Bearer ${nativeAccessToken}`,
     };
 
+    const MAX_PROXY_BYTES = 15 * 1024 * 1024;
     let finalBody: BodyInit | undefined;
     if (body_b64) {
+      if (typeof body_b64 !== "string" || body_b64.length > Math.ceil(MAX_PROXY_BYTES / 3) * 4 + 8) {
+        return json({ error: "payload_too_large" }, 413);
+      }
       // decode base64 → Uint8Array for binary uploads
       const bin = atob(body_b64);
+      if (bin.length > MAX_PROXY_BYTES) return json({ error: "payload_too_large" }, 413);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       finalBody = bytes;
@@ -132,14 +146,16 @@ Deno.serve(async (req) => {
     }
 
     const upstream = await fetch(url.toString(), {
-      method,
+      method: upperMethod,
       headers: upstreamHeaders,
       body: finalBody,
     });
 
-    // Update last_used (fire-and-forget)
-    admin.from("app_user_connections").update({ last_used_at: new Date().toISOString() })
-      .eq("user_id", user.id).eq("connector_id", "google_drive").then(() => {}).catch(() => {});
+    // Update last_used (awaited)
+    const { error: usedErr } = await admin.from("app_user_connections")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("user_id", user.id).eq("connector_id", "google_drive");
+    if (usedErr) console.warn("gdrive-proxy last_used_at update failed:", usedErr.message);
 
     const contentType = upstream.headers.get("Content-Type") ?? "application/json";
     if (!upstream.ok) {

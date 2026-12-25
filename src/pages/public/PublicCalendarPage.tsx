@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import PublicPageLayout from "@/components/public/PublicPageLayout";
 import { Calendar as CalIcon, MapPin } from "lucide-react";
+import { addDaysBkkISO } from "@/lib/dateBE";
 
 export default function PublicCalendarPage() {
   const [events, setEvents] = useState<any[]>([]);
@@ -10,7 +11,7 @@ export default function PublicCalendarPage() {
       const { data } = await supabase
         .from("academic_events")
         .select("id, title, description, event_date, end_date, location, event_type")
-        .gte("event_date", new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10))
+        .gte("event_date", addDaysBkkISO(-30))
         .order("event_date", { ascending: true })
         .limit(80);
       setEvents(data || []);

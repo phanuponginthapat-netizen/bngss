@@ -8,6 +8,7 @@ import { getSecret } from "../_shared/getSecret.ts";
 import { secretKeys } from "../_shared/secretKeys.ts";
 import { corsHeadersWithCron } from "../_shared/cors.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
+import { todayBangkokISO } from "../_shared/thaiDate.ts";
 
 const corsHeaders = corsHeadersWithCron;
 
@@ -38,7 +39,7 @@ Deno.serve(async (req) => {
 
     const admin = makeAdmin();
     const ext = createClient(extUrl, extKey, { auth: { persistSession: false } });
-    const snapshotDate = new Date().toISOString().slice(0, 10);
+    const snapshotDate = todayBangkokISO();
 
     const body = await req.json().catch(() => ({}));
     let tables: string[];
@@ -52,7 +53,7 @@ Deno.serve(async (req) => {
       try {
         const rows: any[] = [];
         for (let from = 0; ; from += PAGE) {
-          const { data, error } = await admin.from(table).select("*").range(from, from + PAGE - 1);
+          const { data, error } = await admin.from(table).select("*").order("id", { ascending: true }).range(from, from + PAGE - 1);
           if (error) throw new Error(error.message);
           rows.push(...(data || []));
           if ((data || []).length < PAGE) break;
@@ -76,12 +77,16 @@ Deno.serve(async (req) => {
     }
 
     const summary = { ok, failed, tables: results, at: new Date().toISOString() };
-    await admin.from("school_settings").upsert(
+    const { error: setErr } = await admin.from("school_settings").upsert(
       { setting_key: "last_external_backup", setting_value: JSON.stringify(summary), updated_at: new Date().toISOString() },
       { onConflict: "setting_key" },
     );
+    if (setErr) {
+      console.error("backup-to-external summary upsert failed:", setErr.message);
+      return json({ ...summary, settingsError: setErr.message }, 500);
+    }
 
-    return json(summary);
+    return json(summary, failed > 0 ? 500 : 200);
   } catch (e) {
     return json({ error: String(e) }, 500);
   }

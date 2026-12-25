@@ -63,7 +63,8 @@ describe("Safe Browser installer package", () => {
   const zip = readZip(read("public/extension.zip"));
 
   it("contains exactly the current extension/ sources (no stale build)", () => {
-    expect([...zip.keys()].sort()).toEqual(walk("extension"));
+    const expected = walk("extension").filter((p) => p !== "AGENTS.md" && !p.endsWith("/AGENTS.md"));
+    expect([...zip.keys()].sort()).toEqual(expected);
     for (const [name, contents] of zip) expect(contents.equals(read(`extension/${name}`)), name).toBe(true);
   });
   it("has a stable extension identity matching native Wi-Fi manifests and browser policy", () => {

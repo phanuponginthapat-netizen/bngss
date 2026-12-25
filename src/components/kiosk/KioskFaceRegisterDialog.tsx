@@ -97,23 +97,34 @@ export default function KioskFaceRegisterDialog({ open, onOpenChange, onRegister
   };
 
   const handleCaptureAndSave = async () => {
-    if (!videoRef.current || !student) return;
+    const initialVideo = videoRef.current;
+    if (!initialVideo || !initialVideo.videoWidth || !initialVideo.videoHeight || !student) return;
     if (!modelReady) { toast.error("AI ยังไม่พร้อม"); return; }
     setSaving(true);
     try {
-      const det = await detectFaceWithLandmarks(videoRef.current);
+      const det = await detectFaceWithLandmarks(initialVideo);
       if (!det) { toast.error("ไม่พบใบหน้าในกรอบ กรุณายืนกลางวงรี"); return; }
-      const q = assessFaceQuality(videoRef.current, det, "register");
+      const videoAfterDetect = videoRef.current;
+      if (!videoAfterDetect || !videoAfterDetect.videoWidth || !videoAfterDetect.videoHeight) return;
+      const q = assessFaceQuality(videoAfterDetect, det, "register");
       if (!q.ok) { toast.error(q.reasons[0] || "คุณภาพภาพไม่ผ่าน"); return; }
       // สร้าง descriptor
-      const desc = (det as any).descriptor || (await import("@/lib/faceApi").then(m => m.getDescriptorFromImage(videoRef.current!)));
+      let desc = (det as any).descriptor;
+      if (!desc) {
+        const mod = await import("@/lib/faceApi");
+        const videoForDesc = videoRef.current;
+        if (!videoForDesc || !videoForDesc.videoWidth || !videoForDesc.videoHeight) return;
+        desc = await mod.getDescriptorFromImage(videoForDesc);
+      }
       if (!desc) { toast.error("ประมวลผลใบหน้าไม่สำเร็จ"); return; }
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
 
       // ทำ thumb
       const canvas = document.createElement("canvas");
-      canvas.width = videoRef.current.videoWidth;
-      canvas.height = videoRef.current.videoHeight;
-      canvas.getContext("2d")?.drawImage(videoRef.current, 0, 0);
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d")?.drawImage(video, 0, 0);
       const thumb = canvasToFaceThumb(canvas);
 
       // ส่งไป edge function kiosk-face-register (bypass RLS)

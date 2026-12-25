@@ -29,28 +29,7 @@ export default function BackupExternalPage() {
   const downloadZip = async () => {
     setZipLoading(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const url = `${getBackendConfig().url}/functions/v1/backup-snapshot`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session?.access_token ?? ""}`,
-          apikey: getBackendConfig().anonKey,
-        },
-      });
-      if (!res.ok) {
-        const t = await res.text();
-        throw new Error(t || `HTTP ${res.status}`);
-      }
-      const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `school-backup-${todayBangkok()}.zip`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toast.success("ดาวน์โหลด ZIP สำเร็จ");
-    } catch (e: any) {
-      toast.error(`ดาวน์โหลดล้มเหลว: ${e.message ?? e}`);
+      toast.info("ฟีเจอร์ดาวน์โหลด Snapshot ZIP (backup-snapshot) ถูกปิดใช้งานในโหมด Cloud-only — ข้อมูลเดิมยังอยู่ครบถ้วน กรุณาใช้การสำรองข้อมูลไปยัง Supabase ภายนอกหรือเครื่องมือ Cloud แทน");
     } finally {
       setZipLoading(false);
     }

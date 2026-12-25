@@ -14,7 +14,7 @@ const cellW = SIZE.width / COLS;
 const cellH = SIZE.height / ROWS;
 
 type Cell = { label: string; sub: string; icon: string; gradient: [string, string]; text: string; path?: string };
-let BASE_URL = "https://bngss.lovable.app";
+let BASE_URL = "https://bngss.online";
 
 // Modern palette aligned to school system (indigo/violet primary + accents)
 const G = {

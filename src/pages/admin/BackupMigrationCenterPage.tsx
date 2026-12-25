@@ -58,136 +58,29 @@ export default function BackupMigrationCenterPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
 
-  const callFn = async (qs: string): Promise<Response> => {
-    const { data: { session } } = await supabase.auth.getSession();
-    return fetch(`${SUPABASE_URL}/functions/v1/system-backup?${qs}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: ANON },
-    });
-  };
+  const LEGACY_DISABLED_MSG =
+    "Endpoint เดิม (system-backup / system-restore) ถูกปิดใช้งานในโหมด Cloud-only — ข้อมูลทั้งหมดยังเก็บรักษาไว้ครบถ้วน กรุณาใช้เครื่องมือจัดการของ Cloud หรือหน้าสำรองข้อมูลไป Supabase ภายนอกแทน";
 
   const oneClickBackup = async () => {
     setDownloading("oneclick");
-    setOneClickProgress({ pct: 2, label: "เริ่มต้น..." });
+    setOneClickProgress(null);
     try {
-      // 1) Full tables + restore kit + storage manifest
-      setOneClickProgress({ pct: 5, label: "กำลังดึงข้อมูลทุกตาราง..." });
-      const fullRes = await callFn(`mode=full${withSecrets ? "&secrets=1" : ""}`);
-      if (!fullRes.ok) throw new Error(`tables: ${await fullRes.text()}`);
-      const fullZipBytes = new Uint8Array(await fullRes.arrayBuffer());
-      const inner = await JSZip.loadAsync(fullZipBytes);
-
-      // Start mega ZIP by copying full ZIP contents
-      const mega = new JSZip();
-      for (const name of Object.keys(inner.files)) {
-        const f = inner.files[name];
-        if (f.dir) continue;
-        mega.file(name, await f.async("uint8array"));
-      }
-
-      // 2) List buckets
-      setOneClickProgress({ pct: 15, label: "โหลดรายการ Storage..." });
-      const bRes = await callFn("mode=buckets");
-      const bJson = bRes.ok ? await bRes.json() : { buckets: [] };
-      const bucketList: { name: string }[] = bJson.buckets ?? [];
-
-      // 3) Fetch each bucket, unpack into storage/<bucket>/<path>
-      const storageSummary: Record<string, number> = {};
-      for (let i = 0; i < bucketList.length; i++) {
-        const b = bucketList[i];
-        const pct = 15 + Math.round(((i + 1) / (bucketList.length + 1)) * 75);
-        setOneClickProgress({ pct, label: `Storage: ${b.name} (${i + 1}/${bucketList.length})` });
-        try {
-          const sRes = await callFn(`mode=storage&bucket=${encodeURIComponent(b.name)}`);
-          if (!sRes.ok) { storageSummary[b.name] = -1; continue; }
-          const sBytes = new Uint8Array(await sRes.arrayBuffer());
-          const sZip = await JSZip.loadAsync(sBytes);
-          let count = 0;
-          for (const name of Object.keys(sZip.files)) {
-            const f = sZip.files[name];
-            if (f.dir) continue;
-            if (name === "manifest.json") continue;
-            // File paths inside bucket ZIP are `<bucket>/<path>` — remap to storage/<bucket>/<path>
-            const bytes = await f.async("uint8array");
-            mega.file(`storage/${name}`, bytes);
-            count++;
-          }
-          storageSummary[b.name] = count;
-        } catch (e: any) {
-          storageSummary[b.name] = -1;
-        }
-      }
-
-      // 4) แนบ migrations + edge functions
-      setOneClickProgress({ pct: 92, label: "แนบ migrations + edge functions..." });
-      const kit = await attachDeployKit(mega);
-
-      // 5) Write combined summary
-      mega.file("one-click-summary.json", JSON.stringify({
-        generated_at: new Date().toISOString(),
-        buckets: storageSummary,
-        deploy_kit: kit ?? "unavailable",
-        note: "One-click bundle. Restore via /system-restore (multipart file=...). Includes tables/*.json AND storage/<bucket>/<path>.",
-      }, null, 2));
-
-      setOneClickProgress({ pct: 95, label: "กำลังบีบอัดเป็นไฟล์เดียว..." });
-      const megaBlob = await mega.generateAsync({ type: "blob", compression: "DEFLATE" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(megaBlob);
-      a.download = `smart-school-oneclick-${todayBangkok()}.zip`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      setOneClickProgress({ pct: 100, label: "เสร็จสิ้น!" });
-      toast.success("สำรองข้อมูลทั้งระบบสำเร็จ ✅");
-    } catch (e: any) {
-      toast.error(`สำรองล้มเหลว: ${e.message ?? e}`);
+      toast.info(LEGACY_DISABLED_MSG);
     } finally {
       setDownloading(null);
-      setTimeout(() => setOneClickProgress(null), 2000);
     }
   };
 
-
   useEffect(() => {
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const res = await fetch(`${SUPABASE_URL}/functions/v1/system-backup?mode=buckets`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: ANON },
-        });
-        if (res.ok) {
-          const j = await res.json();
-          setBuckets(j.buckets ?? []);
-        }
-      } catch { /* ignore */ }
-    })();
+    // system-backup endpoint is disabled in cloud-only mode; avoid firing 404 on mount.
+    setBuckets([]);
   }, []);
 
   const download = async (mode: "tables" | "full" | "storage", bucket?: string) => {
     const key = mode === "storage" ? bucket! : mode;
     setDownloading(key);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const qs =
-        mode === "storage"
-          ? `mode=storage&bucket=${encodeURIComponent(bucket!)}`
-          : `mode=${mode}${mode === "full" && withSecrets ? "&secrets=1" : ""}`;
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/system-backup?${qs}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: ANON },
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      const tag = mode === "storage" ? `storage-${bucket}` : mode;
-      a.download = `smart-school-${tag}-${todayBangkok()}.zip`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toast.success("ดาวน์โหลดสำเร็จ");
-    } catch (e: any) {
-      toast.error(`ดาวน์โหลดล้มเหลว: ${e.message ?? e}`);
+      toast.info(LEGACY_DISABLED_MSG);
     } finally {
       setDownloading(null);
     }
@@ -196,47 +89,10 @@ export default function BackupMigrationCenterPage() {
   const uploadRestore = async () => {
     const f = fileRef.current?.files?.[0];
     if (!f) { toast.error("เลือกไฟล์ ZIP ก่อน"); return; }
-    if (truncate && !dryRun) {
-      const ok = await swal.confirm({
-        title: "ยืนยันการกู้คืนแบบเขียนทับ",
-        text: `จะลบข้อมูลเดิมทุกตารางแล้วใส่ข้อมูลจากไฟล์ ${f.name} — การกระทำนี้ย้อนไม่ได้!`,
-        confirmText: "ยืนยันเขียนทับ",
-        cancelText: "ยกเลิก",
-      });
-      if (!ok) return;
-    }
     setRestoring(true);
     setRestoreResult(null);
     try {
-      const form = new FormData();
-      form.append("file", f);
-      const { data: { session } } = await supabase.auth.getSession();
-      const qs = new URLSearchParams();
-      if (truncate) qs.set("truncate", "1");
-      if (dryRun) qs.set("dry", "1");
-      if (!withSchema) qs.set("schema", "0");
-      if (!withUsers) qs.set("users", "0");
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/system-restore?${qs}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: ANON },
-        body: form,
-      });
-      const raw = await res.text();
-      let j: any;
-      try {
-        j = JSON.parse(raw);
-      } catch {
-        throw new Error(
-          `เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ${res.status}) — ${raw.slice(0, 300) || "ไม่มีข้อความตอบกลับ (ไฟล์อาจใหญ่เกินไป/หมดเวลา)"}`,
-        );
-      }
-      setRestoreResult(j);
-      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-      if (j.success) toast.success(dryRun ? "ทดสอบผ่านทุกขั้นตอน" : `สำเร็จ: ${j.tables_processed} ตาราง, ${j.rows_inserted} แถว`);
-      else toast.warning(`เสร็จพร้อม error ${j.errors?.length ?? 0} รายการ — ดูรายละเอียดด้านล่าง`);
-
-    } catch (e: any) {
-      toast.error(`กู้คืนล้มเหลว: ${e.message ?? e}`);
+      toast.info(LEGACY_DISABLED_MSG);
     } finally {
       setRestoring(false);
     }
@@ -525,7 +381,7 @@ curl -X POST "$SUPABASE_URL/functions/v1/system-restore?truncate=1" \\
             </CardHeader>
             <CardContent>
               {buckets.length === 0 && (
-                <p className="text-sm text-muted-foreground">กำลังโหลดรายการ...</p>
+                <p className="text-sm text-muted-foreground">Endpoint ดาวน์โหลด Storage เดิม (system-backup) ถูกปิดใช้งานในโหมด Cloud-only — ข้อมูลไฟล์ยังเก็บรักษาไว้ครบถ้วน</p>
               )}
               <div className="grid md:grid-cols-2 gap-2">
                 {buckets.map((b) => (

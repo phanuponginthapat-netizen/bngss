@@ -73,23 +73,31 @@ Deno.serve(async (req) => {
 
     let student: any = null;
     if (uuid) {
-      const { data } = await admin.from("students").select(SELECT).eq("auth_user_id", uuid).maybeSingle();
+      const { data, error } = await admin.from("students").select(SELECT).eq("auth_user_id", uuid).maybeSingle();
+      if (error) return respond({ error: "lookup_failed" }, 500);
       student = data;
       if (!student) {
-        const { data: byId } = await admin.from("students").select(SELECT).eq("id", uuid).maybeSingle();
+        const { data: byId, error: byIdErr } = await admin.from("students").select(SELECT).eq("id", uuid).maybeSingle();
+        if (byIdErr) return respond({ error: "lookup_failed" }, 500);
         student = byId;
       }
     }
     if (!student && code) {
-      const { data } = await admin.from("students").select(SELECT).eq("student_code", code).maybeSingle();
+      const { data, error } = await admin.from("students").select(SELECT).eq("student_code", code).maybeSingle();
+      if (error) return respond({ error: "lookup_failed" }, 500);
       student = data;
     }
     if (!student) return respond({ error: "not_found" }, 404);
     if (student.status && student.status !== "active") return respond({ error: "inactive" }, 403);
 
-    // School decision: scanning the student card QR signs the parent in directly; a supplied DOB must still match.
-    if (dob && typeof dob === "string" && student.date_of_birth && normalizeDob(dob) && !dobMatches(student.date_of_birth, dob)) {
-      return respond({ error: "dob_mismatch" }, 401);
+    // School decision: scanning the student card QR signs the parent in directly; a supplied DOB must be valid and match.
+    if (dob !== undefined && dob !== null && dob !== "") {
+      if (typeof dob !== "string" || !normalizeDob(dob)) {
+        return respond({ error: "invalid_dob_format" }, 400);
+      }
+      if (student.date_of_birth && !dobMatches(student.date_of_birth, dob)) {
+        return respond({ error: "dob_mismatch" }, 401);
+      }
     }
 
     const ensured = await ensureParentAccount(admin, student);

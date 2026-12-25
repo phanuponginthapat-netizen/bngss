@@ -4,56 +4,67 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 
 import { corsHeadersWithCron as corsHeaders } from "../_shared/cors.ts";
+import { bkkDateISO } from "../_shared/thaiDate.ts";
 
 type Period = "daily" | "monthly" | "term";
 
-function bkkNow() {
-  return new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Bangkok" }));
+function pad2(n: number) {
+  return String(n).padStart(2, "0");
 }
 
 function rangeFor(period: Period): { from: string; to: string; label: string } {
-  const now = bkkNow();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  const d = now.getDate();
+  const [y, m, d] = bkkDateISO(new Date()).split("-").map(Number); // m is 1..12
   if (period === "daily") {
-    const day = new Date(Date.UTC(y, m, d));
-    const next = new Date(Date.UTC(y, m, d + 1));
+    const fromIso = `${y}-${pad2(m)}-${pad2(d)}`;
+    const nextDate = new Date(Date.UTC(y, m - 1, d + 1, 12, 0, 0));
+    const toIso = `${nextDate.getUTCFullYear()}-${pad2(nextDate.getUTCMonth() + 1)}-${pad2(nextDate.getUTCDate())}`;
+    const fromDate = new Date(`${fromIso}T00:00:00+07:00`);
     return {
-      from: day.toISOString(),
-      to: next.toISOString(),
-      label: `วันที่ ${day.toLocaleDateString("th-TH", { day: "2-digit", month: "long", year: "numeric", timeZone: "Asia/Bangkok" })}`,
+      from: `${fromIso}T00:00:00+07:00`,
+      to: `${toIso}T00:00:00+07:00`,
+      label: `วันที่ ${fromDate.toLocaleDateString("th-TH", { day: "2-digit", month: "long", year: "numeric", timeZone: "Asia/Bangkok" })}`,
     };
   }
   if (period === "monthly") {
-    const from = new Date(Date.UTC(y, m, 1));
-    const to = new Date(Date.UTC(y, m + 1, 1));
+    const fromIso = `${y}-${pad2(m)}-01`;
+    const nextMonthY = m === 12 ? y + 1 : y;
+    const nextMonthM = m === 12 ? 1 : m + 1;
+    const toIso = `${nextMonthY}-${pad2(nextMonthM)}-01`;
+    const fromDate = new Date(`${fromIso}T00:00:00+07:00`);
     return {
-      from: from.toISOString(),
-      to: to.toISOString(),
-      label: `เดือน ${from.toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" })}`,
+      from: `${fromIso}T00:00:00+07:00`,
+      to: `${toIso}T00:00:00+07:00`,
+      label: `เดือน ${fromDate.toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" })}`,
     };
   }
   // term: semester 1 = May-Oct, semester 2 = Nov-Apr
-  const sem = m >= 4 && m <= 9 ? 1 : 2;
-  let from: Date, to: Date;
+  const sem = m >= 5 && m <= 10 ? 1 : 2;
+  let from: string, to: string, labelYear: number;
   if (sem === 1) {
-    from = new Date(Date.UTC(y, 4, 1)); // May 1
-    to = new Date(Date.UTC(y, 10, 1)); // Nov 1
+    from = `${y}-05-01T00:00:00+07:00`;
+    to = `${y}-11-01T00:00:00+07:00`;
+    labelYear = y;
   } else {
-    const yr = m >= 10 ? y : y - 1;
-    from = new Date(Date.UTC(yr, 10, 1));
-    to = new Date(Date.UTC(yr + 1, 4, 1));
+    const yr = m >= 11 ? y : y - 1;
+    from = `${yr}-11-01T00:00:00+07:00`;
+    to = `${yr + 1}-05-01T00:00:00+07:00`;
+    labelYear = yr;
   }
-  return { from: from.toISOString(), to: to.toISOString(), label: `ภาคเรียนที่ ${sem}/${y + 543}` };
+  return { from, to, label: `ภาคเรียนที่ ${sem}/${labelYear + 543}` };
 }
 
-async function notify(supabaseUrl: string, serviceKey: string, body: any) {
-  await fetch(`${supabaseUrl}/functions/v1/notify-google-chat`, {
+async function notify(supabaseUrl: string, serviceKey: string, body: any): Promise<boolean> {
+  const res = await fetch(`${supabaseUrl}/functions/v1/notify-google-chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
+  if (!res.ok) {
+    console.error("gchat-summary notify failed:", res.status);
+    return false;
+  }
+  return true;
 }
 
 serve(async (req) => {
@@ -89,10 +100,10 @@ serve(async (req) => {
       damage_reports,
       garbage_dep, garbage_red,
     ] = await Promise.all([
-      count("attendance", "created_at", (q) => q.eq("status", "present")),
-      count("attendance", "created_at", (q) => q.eq("status", "absent")),
-      count("attendance", "created_at", (q) => q.eq("status", "late")),
-      count("attendance", "created_at", (q) => q.eq("status", "leave")),
+      count("attendance", "created_at", (q) => q.is("subject_id", null).eq("status", "present")),
+      count("attendance", "created_at", (q) => q.is("subject_id", null).eq("status", "absent")),
+      count("attendance", "created_at", (q) => q.is("subject_id", null).eq("status", "late")),
+      count("attendance", "created_at", (q) => q.is("subject_id", null).eq("status", "leave")),
       count("behavior_records", "created_at", (q) => q.eq("behavior_type", "positive")),
       count("behavior_records", "created_at", (q) => q.eq("behavior_type", "negative")),
       count("face_scan_logs", "scan_time"),
@@ -161,8 +172,9 @@ serve(async (req) => {
     ];
 
     let sent = 0;
+    let failed = 0;
     for (const s of sections) {
-      await notify(supabaseUrl, serviceKey, {
+      const ok = await notify(supabaseUrl, serviceKey, {
         notification_type: "summary",
         department: s.dept,
         title: s.title,
@@ -170,10 +182,12 @@ serve(async (req) => {
         severity: "info",
         fields: s.fields,
       });
-      sent++;
+      if (ok) sent++;
+      else failed++;
     }
 
-    return new Response(JSON.stringify({ ok: true, period: p, range: { from, to }, sections: sent }), {
+    return new Response(JSON.stringify({ ok: failed === 0, period: p, range: { from, to }, sections: sent, failed }), {
+      status: failed > 0 ? 502 : 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e: any) {

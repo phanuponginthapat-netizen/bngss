@@ -130,9 +130,15 @@ export default function TripPhotosTab({ tripId, canEdit }: { tripId: string; can
   const handleDelete = async (p: Photo) => {
     const ok = await swal.confirm({ title: "ลบรูปนี้?" });
     if (!ok) return;
-    await supabase.storage.from(BUCKET).remove([p.photo_url]);
     const { error } = await supabase.from("student_offsite_photos").delete().eq("id", p.id);
     if (error) { swal.toast.error(saveErrorMessage(error)); return; }
+    if (p.photo_url) {
+      const { error: rmErr } = await supabase.storage.from(BUCKET).remove([p.photo_url]);
+      if (rmErr) {
+        console.warn("[TripPhotosTab] storage remove failed after DB delete", rmErr);
+        swal.toast.warning("ลบรายการแล้ว แต่ลบไฟล์รูปในที่เก็บไฟล์ไม่สำเร็จ");
+      }
+    }
     qc.invalidateQueries({ queryKey: ["offsite_photos", tripId] });
     swal.toast.success("ลบแล้ว");
   };

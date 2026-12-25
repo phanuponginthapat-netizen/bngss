@@ -15,6 +15,11 @@ Deno.serve(async req => {
   const db = createClient(url, serviceKey, { auth: { persistSession: false } });
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return json(401, { error: "กรุณาเข้าสู่ระบบใหม่" });
+  const { data: roleRows, error: roleErr } = await db.from("user_roles").select("role").eq("user_id", data.user.id);
+  if (roleErr) return json(503, { error: "ตรวจสิทธิ์ไม่สำเร็จ" });
+  if ((roleRows ?? []).some((r: { role: string }) => r.role === "observer")) {
+    return json(403, { error: "บัญชีผู้สังเกตการณ์ไม่สามารถใช้งานฟังก์ชันนี้ได้" });
+  }
   const apiKey = Deno.env.get("IAPP_API_KEY");
   if (!apiKey) return json(503, { error: "ผู้ดูแลยังไม่ได้เชื่อมบัญชี iApp" });
   try {

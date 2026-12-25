@@ -2,7 +2,8 @@
 // Public (no JWT) — used by /setup wizard.
 // Enhanced: checks DB (select 1), storage (list buckets), functions (list) and returns { db, storage, functions } with 200 or 500
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
-import { corsHeaders } from "../_shared/cors.ts";
+import { corsHeadersWithCron as corsHeaders } from "../_shared/cors.ts";
+import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 
 const CRITICAL_TABLES = [
   "profiles", "user_roles", "cms_settings", "school_settings",
@@ -18,6 +19,8 @@ const CRITICAL_BUCKETS = [
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  const denied = await requireCronOrAdmin(req, corsHeaders);
+  if (denied) return denied;
 
   try {
     const admin = makeAdmin();
@@ -31,12 +34,7 @@ Deno.serve(async (req) => {
         dbOk = true;
       } else {
         dbError = error.message;
-        // graceful: table missing counts as not ok but not thrown
-        if (error.code === "PGRST205" || error.code === "42P01" || /does not exist|not found/i.test(error.message)) {
-          dbOk = false;
-        } else {
-          dbOk = false;
-        }
+        dbOk = false;
       }
     } catch (e) {
       dbError = (e as Error).message;
@@ -65,7 +63,6 @@ Deno.serve(async (req) => {
     try {
       const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
       const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-      // Try to list functions via edge runtime; graceful fallback to 1 if endpoint exists but not listable
       const resp = await fetch(`${supabaseUrl}/functions/v1/`, {
         headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey },
       });
@@ -75,19 +72,16 @@ Deno.serve(async (req) => {
         else if (json && Array.isArray((json as any).functions)) functionsCount = (json as any).functions.length;
         else if (json && typeof json === "object") functionsCount = 1;
         else functionsCount = 1;
-        // ensure at least 1 if we are running
         if (functionsCount === 0) functionsCount = 1;
       } else {
-        // endpoint not listable (common on Supabase cloud) — count this function as 1
         functionsCount = 1;
       }
     } catch (e) {
       functionsError = (e as Error).message;
-      // graceful fallback: this function is running, so count at least 1
       functionsCount = 1;
     }
 
-    // --- 2) Detailed checks for setup wizard (backwards compat) ---
+    // --- 2) Detailed checks for setup wizard ---
     const missingTables: string[] = [];
     await Promise.all(
       CRITICAL_TABLES.map(async (t) => {
@@ -97,14 +91,12 @@ Deno.serve(async (req) => {
             missingTables.push(t);
           }
         } catch {
-          // graceful: if query throws, treat as missing but don't fail whole check
           missingTables.push(t);
         }
       })
     );
 
     const existingBuckets = new Set((bucketsData ?? []).map((b: any) => b.name));
-    // if listBuckets failed, existingBuckets will be empty => all buckets considered missing, but storageOk already false
     const missingBuckets = CRITICAL_BUCKETS.filter((b) => !existingBuckets.has(b));
 
     let adminCount = 0;
@@ -155,7 +147,7 @@ Deno.serve(async (req) => {
 function buildRecommendations(mt: string[], mb: string[], admins: number): string[] {
   const rec: string[] = [];
   if (mt.length) {
-    rec.push(`ยังไม่มีตาราง ${mt.length} รายการ — รัน: bash scripts/deploy-external-supabase.sh (จะสร้าง schema + FK + policies ทั้งหมด)`);
+    rec.push(`ยังไม่มีตาราง ${mt.length} รายการ — กรุณารัน database migrations ผ่านระบบจัดการฐานข้อมูล Cloud`);
   }
   if (mb.length) {
     rec.push(`ยังขาด storage bucket: ${mb.join(", ")} — กดปุ่ม "สร้าง buckets ที่ขาด" ด้านล่าง (อัตโนมัติ)`);

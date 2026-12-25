@@ -30,6 +30,7 @@ function nowBangkok() {
     dateStyle: "medium",
     timeStyle: "short",
     hour12: false,
+    hourCycle: "h23",
   }).format(new Date());
 }
 

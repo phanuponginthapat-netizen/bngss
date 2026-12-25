@@ -45,10 +45,11 @@ Deno.serve(async (req) => {
       auth: { persistSession: false },
     });
 
-    const { data: roleRows } = await admin
+    const { data: roleRows, error: roleErr } = await admin
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id);
+    if (roleErr) return json({ error: "role check failed" }, 503);
     const roleList = (roleRows || []).map((r: any) => r.role);
     if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
       return json({ error: "forbidden" }, 403);
@@ -58,11 +59,12 @@ Deno.serve(async (req) => {
     const limit = Math.min(Math.max(Number(body?.limit) || 25, 1), 100);
     const dryRun = body?.dryRun === true;
 
-    const { count: pending } = await admin
+    const { count: pending, error: pendingErr } = await admin
       .from("line_vault_items")
       .select("id", { count: "exact", head: true })
       .is("storage_path", null)
       .not("drive_file_id", "is", null);
+    if (pendingErr) throw pendingErr;
 
     if (dryRun) return json({ ok: true, pending: pending ?? 0, dryRun: true });
     // Drive remains authoritative; an explicit recovery request is required to
@@ -78,6 +80,7 @@ Deno.serve(async (req) => {
       .limit(limit);
     if (rowsErr) throw rowsErr;
 
+    const MAX_BACKFILL_BYTES = 25 * 1024 * 1024;
     let migrated = 0;
     const failures: { id: string; error: string }[] = [];
 
@@ -85,10 +88,19 @@ Deno.serve(async (req) => {
       try {
         const res = await downloadFile(row.drive_file_id as string);
         if (!res.ok) throw new Error(`drive ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const contentLen = Number(res.headers.get("content-length") || 0);
+        if (contentLen > MAX_BACKFILL_BYTES) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error(`file exceeds 25MB limit (${contentLen} bytes)`);
+        }
         const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength > MAX_BACKFILL_BYTES) {
+          throw new Error(`file exceeds 25MB limit (${bytes.byteLength} bytes)`);
+        }
         const d = new Date(row.created_at as string);
+        const ym = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" }).format(d).split("-");
         const ext = extFromMime(row.mime_type as string | null, row.original_filename as string | null);
-        const path = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/backfill/${row.id}.${ext}`;
+        const path = `${ym[0]}/${ym[1]}/backfill/${row.id}.${ext}`;
 
         const { error: upErr } = await admin.storage.from("line-vault").upload(path, bytes, {
           contentType: (row.mime_type as string) || res.headers.get("content-type") || "application/octet-stream",
@@ -111,7 +123,7 @@ Deno.serve(async (req) => {
     }
 
     const remaining = Math.max((pending ?? 0) - migrated, 0);
-    return json({ ok: true, scanned: rows?.length ?? 0, migrated, remaining, failures });
+    return json({ ok: failures.length === 0, scanned: rows?.length ?? 0, migrated, remaining, failures }, failures.length > 0 ? 500 : 200);
   } catch (e) {
     console.error("line-vault-backfill-storage failed", e);
     return json({ error: (e as Error)?.message || String(e) }, 500);

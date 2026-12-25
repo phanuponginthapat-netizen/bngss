@@ -15,6 +15,16 @@
 set -euo pipefail
 
 CLOUD_URL="${FACEGATE_CLOUD_URL:-__CLOUD_URL__}"
+CLOUD_URL="${CLOUD_URL%/}"
+case "$CLOUD_URL" in
+  */functions/v1)
+    SITE_URL="${FACEGATE_SITE_URL:-https://bngss.lovable.app}"
+    ;;
+  *)
+    SITE_URL="${FACEGATE_SITE_URL:-$CLOUD_URL}"
+    ;;
+esac
+SITE_URL="${SITE_URL%/}"
 DEVICE_KEY="${FACEGATE_DEVICE_KEY:-__DEVICE_KEY__}"
 ROOT="${FACEGATE_HOME:-$HOME/.facegate}"
 # FACEGATE_NATIVE=1 → ใช้กล้องโดยตรง (V4L2) + หน้าต่างโปรแกรมของตัวเอง ไม่ผ่านเบราว์เซอร์
@@ -81,7 +91,7 @@ install_program() {
   [ -f "$src/README.md" ] && cp -f "$src/README.md" "$ROOT"/ || true
   for f in "$ROOT"/*.py; do n=$((n + 1)); done
   if [ ! -f "$ROOT/agent.py" ] || [ ! -f "$ROOT/local_api.py" ]; then
-    echo "ไฟล์โปรแกรมไม่ครบ — ดาวน์โหลดใหม่ได้ที่ $CLOUD_URL/install"; exit 1
+    echo "ไฟล์โปรแกรมไม่ครบ — ดาวน์โหลดใหม่ได้ที่ $SITE_URL/install"; exit 1
   fi
   echo "      คัดลอก $n ไฟล์เข้า $ROOT"
 }
@@ -92,7 +102,7 @@ if [ -f "$SCRIPT_DIR/agent.py" ] && [ -f "$SCRIPT_DIR/local_api.py" ]; then
 else
   echo "[2/5] ดาวน์โหลดโปรแกรมตรวจใบหน้า..."
   TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-  curl -fsSL "${FACEGATE_ZIP_URL:-$CLOUD_URL/downloads/facegate-agent-installer.zip}" -o "$TMP/facegate.zip"
+  curl -fsSL "${FACEGATE_ZIP_URL:-$SITE_URL/downloads/facegate-agent-installer.zip}" -o "$TMP/facegate.zip"
   if command -v unzip >/dev/null 2>&1; then
     unzip -q -o "$TMP/facegate.zip" -d "$TMP"
   else
@@ -100,7 +110,7 @@ else
   fi
   SRC="$(dirname "$(find "$TMP" -name agent.py -print | head -1)")"
   if [ -z "$SRC" ] || [ ! -f "$SRC/local_api.py" ]; then
-    echo "ดาวน์โหลดไฟล์โปรแกรมไม่ได้ — ตรวจว่าเครื่องต่อข่ายและเว็บบ้านอยู่ที่ $CLOUD_URL"; exit 1
+    echo "ดาวน์โหลดไฟล์โปรแกรมไม่ได้ — ตรวจว่าเครื่องต่อข่ายและเว็บบ้านอยู่ที่ $SITE_URL"; exit 1
   fi
   install_program "$SRC"
 fi
@@ -125,6 +135,7 @@ if [ "$NATIVE" = "1" ]; then "$VPY" -m pip install --quiet "pywebview>=5,<6"; fi
 if [ ! -f "$ROOT/config.env" ]; then
 cat > "$ROOT/config.env" <<EOF
 FACEGATE_CLOUD_URL=$CLOUD_URL
+FACEGATE_SITE_URL=$SITE_URL
 FACEGATE_DEVICE_KEY=$DEVICE_KEY
 FACEGATE_AUTO_UPDATE=1
 EOF
@@ -160,15 +171,17 @@ for i in \$(seq 1 60); do
   sleep 1
 done
 # เปิดหน้าสแกนแบบเต็มจอ
+UI_URL="\${FACEGATE_SITE_URL:-\${FACEGATE_CLOUD_URL%/functions/v1}}"
+UI_URL="\${UI_URL%/}"
 for B in google-chrome chromium chromium-browser microsoft-edge brave-browser; do
   if command -v "\$B" >/dev/null 2>&1; then
     exec "\$B" --kiosk --autoplay-policy=no-user-gesture-required \\
       --use-fake-ui-for-media-stream --disable-background-timer-throttling \\
-      "\$FACEGATE_CLOUD_URL/kiosk"
+      "\$UI_URL/kiosk"
   fi
 done
-if command -v firefox >/dev/null 2>&1; then exec firefox --kiosk "\$FACEGATE_CLOUD_URL/kiosk"; fi
-echo "ไม่พบเบราว์เซอร์ กรุณาติดตั้ง chromium แล้วเปิด \$FACEGATE_CLOUD_URL/kiosk"
+if command -v firefox >/dev/null 2>&1; then exec firefox --kiosk "\$UI_URL/kiosk"; fi
+echo "ไม่พบเบราว์เซอร์ กรุณาติดตั้ง chromium แล้วเปิด \$UI_URL/kiosk"
 EOF
 chmod +x "$ROOT/facegate"
 
@@ -210,12 +223,12 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload || true
-  systemctl --user enable --now facegate-agent.service || nohup "$VPY" "$ROOT/agent.py" >"$ROOT/agent.log" 2>&1 &
+  systemctl --user enable --now facegate-agent.service || ( set -a; . "$ROOT/config.env"; set +a; nohup "$VPY" "$ROOT/auto_update.py" >"$ROOT/agent.log" 2>&1 </dev/null & )
   command -v loginctl >/dev/null 2>&1 && loginctl enable-linger "$USER" >/dev/null 2>&1 || true
 else
   mkdir -p "$HOME/.config/autostart"
   cp "$HOME/.local/share/applications/facegate.desktop" "$HOME/.config/autostart/facegate.desktop"
-  nohup "$VPY" "$ROOT/auto_update.py" >"$ROOT/agent.log" 2>&1 &
+  ( set -a; . "$ROOT/config.env"; set +a; nohup "$VPY" "$ROOT/auto_update.py" >"$ROOT/agent.log" 2>&1 </dev/null & )
 fi
 
 echo
@@ -223,7 +236,7 @@ echo "=============================================="
 echo " ติดตั้งเสร็จแล้ว"
 echo " เปิดโปรแกรมด้วยคำสั่ง:  facegate"
 echo " หรือเลือก FaceGate ในเมนูโปรแกรม"
-echo " หน้าสแกน: $CLOUD_URL/kiosk"
+echo " หน้าสแกน: $SITE_URL/kiosk"
 echo "=============================================="
 
 if [ -t 0 ] && command -v "$ROOT/facegate" >/dev/null 2>&1; then

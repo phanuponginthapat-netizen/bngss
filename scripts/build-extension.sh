@@ -13,7 +13,7 @@ OUT="public/extension.zip"
 ALIASES=("public/safe-browser-extension.zip" "public/school-safe-browser.zip")
 
 # _metadata/* ถูก Chrome สงวนไว้ (ชื่อขึ้นต้นด้วย "_") → ถ้าติดไปใน zip จะโหลด extension ไม่ได้
-EXCLUDES=("_metadata/*" ".DS_Store" "*/.DS_Store" "*.crx" "*.pem")
+EXCLUDES=("_metadata/*" ".DS_Store" "*/.DS_Store" "*.crx" "*.pem" "AGENTS.md" "*/AGENTS.md")
 
 rm -f "$OUT" "${ALIASES[@]}"
 

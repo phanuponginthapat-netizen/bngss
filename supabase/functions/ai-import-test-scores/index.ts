@@ -3,6 +3,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { aiCall } from "../_shared/aiCall.ts";
 
 import { corsHeaders } from "../_shared/cors.ts";
+import { todayBangkokISO } from "../_shared/thaiDate.ts";
+
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const PROMPT = `คุณคือผู้ช่วยดึงข้อมูลคะแนนสอบมาตรฐานของโรงเรียนไทย (O-NET / NT / RT / PISA)
 จากเอกสาร/ภาพ/ข้อความ ให้ดึงเป็น JSON array ของรายการคะแนน — 1 รายการ ต่อ 1 (ปี + ประเภท + ระดับชั้น + วิชา)
@@ -45,8 +48,13 @@ serve(async (req) => {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const { data: roleRows } = await admin.from("user_roles")
+    const { data: roleRows, error: roleErr } = await admin.from("user_roles")
       .select("role").eq("user_id", callerId);
+    if (roleErr) {
+      return new Response(JSON.stringify({ error: "Role check failed" }), {
+        status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const roleList = (roleRows || []).map((r: any) => r.role);
     if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
       return new Response(JSON.stringify({ error: "Forbidden" }), {
@@ -60,6 +68,11 @@ serve(async (req) => {
     if (!text && !fileBase64) {
       return new Response(JSON.stringify({ error: "ต้องส่ง text หรือ fileBase64 อย่างน้อยหนึ่งอย่าง" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (fileBase64 && String(fileBase64).length > Math.ceil(MAX_FILE_BYTES / 3) * 4 + 8) {
+      return new Response(JSON.stringify({ error: "ไฟล์ใหญ่เกิน 10MB" }), {
+        status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
@@ -108,8 +121,9 @@ serve(async (req) => {
 
     // Normalize
     const ALLOWED = new Set(["onet", "nt", "rt", "pisa", "other"]);
+    const currentYearBE = Number(todayBangkokISO().slice(0, 4)) + 543;
     rows = (Array.isArray(rows) ? rows : []).map((r) => ({
-      academic_year: Number(r.academic_year) || new Date().getFullYear() + 543,
+      academic_year: Number(r.academic_year) || currentYearBE,
       test_type: ALLOWED.has(String(r.test_type).toLowerCase()) ? String(r.test_type).toLowerCase() : "other",
       grade_level: String(r.grade_level || "ป.6"),
       subject: String(r.subject || "").trim(),

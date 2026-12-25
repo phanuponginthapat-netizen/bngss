@@ -496,9 +496,15 @@ const FileTab = () => {
 
   const handleDelete = async (id: string, filePath: string) => {
     if (!(await swal.confirm({ title: "ต้องการลบไฟล์นี้หรือไม่?", danger: true }))) return;
-    if (filePath) await supabase.storage.from("pp6-files").remove([filePath]);
     const { error } = await supabase.from("pp6_files").delete().eq("id", id);
     if (error) { toast.error(saveErrorMessage(error)); return; }
+    if (filePath) {
+      const { error: rmErr } = await supabase.storage.from("pp6-files").remove([filePath]);
+      if (rmErr) {
+        console.warn("[pp6] storage remove failed after DB delete", rmErr);
+        toast.warning("ลบรายการสำเร็จ แต่ลบไฟล์ต้นฉบับในที่เก็บไฟล์ไม่สำเร็จ");
+      }
+    }
     toast.success("ลบไฟล์สำเร็จ");
     qc.invalidateQueries({ queryKey: ["pp6_files"] });
   };

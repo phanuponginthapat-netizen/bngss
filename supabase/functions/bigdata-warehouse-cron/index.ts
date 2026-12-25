@@ -6,21 +6,13 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { readAllRows } from "./readSources.ts";
 import { mapWarehouseFacts } from "./mapFacts.ts";
 import { authorizeCaller, ADMIN_ROLES } from "../_shared/callerAuth.ts";
+import { todayBangkokISO, addDaysBkkISO } from "../_shared/thaiDate.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}
-
-function todayBangkokISO(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Bangkok",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
 }
 
 Deno.serve(async (req) => {
@@ -34,12 +26,12 @@ Deno.serve(async (req) => {
     const today = todayBangkokISO();
     const generated_at = new Date().toISOString();
     // ETL window: last 2 days to catch late inserts; limit to keep cron fast
-    const since = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    const since = addDaysBkkISO(-2);
 
     // Deterministic paging; a failed source aborts before any fact writes.
     const [faceRows, gradeRows, budgetRows] = await Promise.all([
       readAllRows<any>((from, to) => admin.from("face_scan_logs").select("id,student_id,scan_date,scan_time,scan_type,entry_method").gte("scan_date", since).order("id").range(from, to)),
-      readAllRows<any>((from, to) => admin.from("student_scores").select("id,student_code,subject_id,total_score,grade,grade_point,academic_year,semester,updated_at").gte("updated_at", since + "T00:00:00").order("id").range(from, to)),
+      readAllRows<any>((from, to) => admin.from("student_scores").select("id,student_code,subject_id,total_score,grade,grade_point,academic_year,semester,updated_at").gte("updated_at", since + "T00:00:00+07:00").order("id").range(from, to)),
       readAllRows<any>((from, to) => admin.from("budget_transactions").select("id,amount,transaction_type,category,transaction_date").gte("transaction_date", since).order("id").range(from, to)),
     ]);
     const facts = mapWarehouseFacts(faceRows, gradeRows, budgetRows, generated_at);

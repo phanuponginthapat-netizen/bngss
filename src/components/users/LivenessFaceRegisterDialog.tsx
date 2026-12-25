@@ -198,8 +198,9 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
 
   // helper: ครอบใบหน้าจาก video → dataURL (พร้อม padding) + คำนวณ metrics
   const captureSample = useCallback(
-    (data: NonNullable<Awaited<ReturnType<typeof detectFaceWithLandmarks>>>, stepKey: StepKey): CapturedSample => {
-      const v = videoRef.current!;
+    (data: NonNullable<Awaited<ReturnType<typeof detectFaceWithLandmarks>>>, stepKey: StepKey): CapturedSample | null => {
+      const v = videoRef.current;
+      if (!v || !v.videoWidth || !v.videoHeight) return null;
       const vw = v.videoWidth, vh = v.videoHeight;
       const { box, landmarks, ear, yaw, pitch, descriptor } = data;
 
@@ -541,6 +542,8 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
       busyRef.current = false;
     }
 
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) { next(); return; }
 
     if (!data) {
       detectMetaRef.current.misses += 1;
@@ -548,7 +551,7 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
       // ── fallback: ใช้ OpenCV Haar cascade ช่วยหาใบหน้า เพื่อบอกผู้ใช้ว่ากล้อง "เห็น" แล้ว ──
       let cvBoxes: CVBox[] = [];
       if (isOpenCVReady()) {
-        try { cvBoxes = detectFacesCV(videoRef.current); } catch { cvBoxes = []; }
+        try { cvBoxes = detectFacesCV(video); } catch { cvBoxes = []; }
       }
       drawOverlay(null, "warn", cvBoxes);
       setStatusMsg(
@@ -566,17 +569,17 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
     detectMetaRef.current.misses = 0;
 
     const { ear, yaw, box } = data;
-    const vw = videoRef.current.videoWidth;
+    const vw = video.videoWidth;
     const faceFrac = box.width / vw;
-    const sharpness = estimateFaceSharpness(videoRef.current, box);
+    const sharpness = estimateFaceSharpness(video, box);
 
     // ---- ปรับแสงอัตโนมัติแบบสองทาง: กันหน้าขาวโพลน (แสงจ้า) และหน้ามืดเกินไป ----
     const now = Date.now();
     if (now - lastExposureRef.current > 900) {
       lastExposureRef.current = now;
-      const lum = estimateBrightness(videoRef.current, box);
+      const lum = estimateBrightness(video, box);
       if (lum > 0) {
-        void autoExposureBalance(videoRef.current.srcObject as MediaStream | null, lum);
+        void autoExposureBalance(video.srcObject as MediaStream | null, lum);
         if (lum > 200) setStatusMsg("แสงจ้าเกินไป — กำลังปรับกล้อง / เลี่ยงแสงย้อนหน้าต่าง");
         else if (lum < 55) setStatusMsg("แสงน้อยเกินไป — กำลังปรับกล้อง / หาที่สว่างขึ้น");
       }
@@ -616,7 +619,9 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
           break;
         }
         detectMetaRef.current.stableHits = 0;
-        setSamples((s) => [...s, captureSample(data!, "center")]);
+        const sample = captureSample(data!, "center");
+        if (!sample) break;
+        setSamples((s) => [...s, sample]);
         {
           const need = SHOTS_PER_STEP.center ?? 1;
           const got = (stepShotsRef.current.center ?? 0) + 1;
@@ -649,7 +654,9 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
         const nearPass = grow >= 1.15 || faceFrac > 0.5
           || (elapsed > 8000 && (st.maxFrac || 0) / st.baseFrac >= 1.06);
         if (nearPass) {
-          setSamples((s) => [...s, captureSample(data!, "near")]);
+          const sample = captureSample(data!, "near");
+          if (!sample) break;
+          setSamples((s) => [...s, sample]);
           const need = SHOTS_PER_STEP.near ?? 1;
           const got = (stepShotsRef.current.near ?? 0) + 1;
           stepShotsRef.current.near = got;
@@ -674,7 +681,9 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
             break;
           }
           detectMetaRef.current.stableHits = 0;
-          setSamples((s) => [...s, captureSample(data!, "left")]);
+          const sample = captureSample(data!, "left");
+          if (!sample) break;
+          setSamples((s) => [...s, sample]);
           const need = SHOTS_PER_STEP.left ?? 1;
           const got = (stepShotsRef.current.left ?? 0) + 1;
           stepShotsRef.current.left = got;
@@ -695,7 +704,9 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
             break;
           }
           detectMetaRef.current.stableHits = 0;
-          setSamples((s) => [...s, captureSample(data!, "right")]);
+          const sample = captureSample(data!, "right");
+          if (!sample) break;
+          setSamples((s) => [...s, sample]);
           const need = SHOTS_PER_STEP.right ?? 1;
           const got = (stepShotsRef.current.right ?? 0) + 1;
           stepShotsRef.current.right = got;
@@ -712,8 +723,11 @@ const LivenessFaceRegisterDialog = ({ open, onOpenChange, studentCode, displayNa
         if (Math.abs(yaw) < 0.20) {
           const got = stepShotsRef.current.color ?? 0;
           if (got <= colorFrameIdx && got < challengeColors.length) {
-            stepShotsRef.current.color = got + 1;
-            setSamples((s) => [...s, captureSample(data!, "color")]);
+            const sample = captureSample(data!, "color");
+            if (sample) {
+              stepShotsRef.current.color = got + 1;
+              setSamples((s) => [...s, sample]);
+            }
           }
         }
         setStatusMsg(`สลับสี ${colorFrameIdx + 1}/${challengeColors.length} — มองที่กล้อง`);

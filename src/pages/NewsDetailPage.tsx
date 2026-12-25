@@ -40,7 +40,7 @@ const NewsDetailPage = () => {
         ...(data.published_at ? { datePublished: data.published_at } : {}),
         ...(data.author ? { author: { "@type": "Person", name: data.author } } : {}),
       } : undefined} />}
-      <BackButton fallback="/dashboard/news" />
+      <BackButton fallback="/dashboard" />
 
 
       {isLoading ? (

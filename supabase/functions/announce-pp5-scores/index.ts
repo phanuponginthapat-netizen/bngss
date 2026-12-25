@@ -19,12 +19,13 @@ Deno.serve(async (req) => {
       }),
     });
     return new Response(JSON.stringify(result), {
+      status: result.failed_batches > 0 ? 500 : 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e: any) {
     console.error("announce-pp5-scores error:", e?.message);
     return new Response(JSON.stringify({ error: e?.message || String(e) }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: Number(e?.status) || 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 });

@@ -258,13 +258,13 @@ export function useGlobalRealtime() {
             notify({
               title: "มีความคิดเห็นใหม่",
               body: row.content || undefined,
-              route: row.post_id ? `/dashboard/wall#post-${row.post_id}` : "/dashboard/wall",
+              route: row.post_id ? `/dashboard/feed#post-${row.post_id}` : "/dashboard/feed",
               icon: "💬",
             });
           } else if (table === "wall_post_reactions") {
             notify({
               title: "มีคนกดถูกใจโพสต์ของคุณ",
-              route: row.post_id ? `/dashboard/wall#post-${row.post_id}` : "/dashboard/wall",
+              route: row.post_id ? `/dashboard/feed#post-${row.post_id}` : "/dashboard/feed",
               icon: "❤️",
             });
           }

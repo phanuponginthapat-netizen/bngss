@@ -1,12 +1,15 @@
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_RUNTIME_URL, SUPABASE_RUNTIME_ANON_KEY } from "@/integrations/supabase/client";
 import { createParser } from "eventsource-parser";
 export type SchoolTool = "analyze" | "worksheet" | "lesson" | "quiz" | "grades";
 export const schoolToolLabels = { analyze: "วิเคราะห์ไฟล์", worksheet: "สร้างใบงาน", lesson: "สร้างแผนการสอน", quiz: "สร้างข้อสอบฝึกทบทวน", grades: "สรุปผลการเรียน" };
 export async function streamSchoolTool(body: { tool: SchoolTool; topic: string; grade: string; count: number; attachment?: { name: string; text: string } }, onText: (text: string) => void) {
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new Error("กรุณาเข้าสู่ระบบใหม่");
-  const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-school-tools`, {
-    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY }, body: JSON.stringify(body),
+  const response = await fetch(`${SUPABASE_RUNTIME_URL}/functions/v1/ai-school-tools`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}`, apikey: SUPABASE_RUNTIME_ANON_KEY },
+    signal: AbortSignal.timeout(120000),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
@@ -15,7 +18,10 @@ export async function streamSchoolTool(body: { tool: SchoolTool; topic: string; 
   if (!response.body) throw new Error("ไม่พบคำตอบจาก AI");
   let text = ""; let done = false; let error = "";
   const parser = createParser({ onEvent(event) {
-    const payload = JSON.parse(event.data);
+    if (!event.data || event.data === "[DONE]") return;
+    let payload: any;
+    try { payload = JSON.parse(event.data); } catch { return; }
+    if (!payload || typeof payload !== "object") return;
     if (payload.type === "delta" && typeof payload.text === "string") { text += payload.text; onText(text); }
     if (payload.type === "done") done = true;
     if (payload.type === "error") error = payload.message || "สร้างงานไม่สำเร็จ";

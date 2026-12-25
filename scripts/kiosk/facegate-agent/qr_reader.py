@@ -7,12 +7,14 @@ LINE-link QRs, URLs or anything else on the card are ignored.
 """
 from __future__ import annotations
 
+import threading
 import time
 
 import cv2
 import numpy as np
 
 _detector = cv2.QRCodeDetector()
+_detector_lock = threading.Lock()
 
 
 def build_code_index(people: dict) -> dict[str, str]:
@@ -35,19 +37,42 @@ def match_card(text: str | None, index: dict[str, str]) -> str | None:
     return index.get(value)
 
 
+def read_qrs(bgr: np.ndarray) -> list[str]:
+    """Decode all QRs from a camera frame (raw, then contrast-boosted)."""
+    if bgr is None or bgr.size == 0:
+        return []
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    boosted = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    found: list[str] = []
+    seen: set[str] = set()
+    for img in (gray, boosted):
+        texts: list[str] = []
+        with _detector_lock:
+            if hasattr(_detector, "detectAndDecodeMulti"):
+                try:
+                    ok, decoded, _, _ = _detector.detectAndDecodeMulti(img)
+                    if ok and decoded is not None:
+                        texts.extend(t for t in decoded if t)
+                except cv2.error:
+                    pass
+            if not texts:
+                try:
+                    text, _, _ = _detector.detectAndDecode(img)
+                    if text:
+                        texts.append(text)
+                except cv2.error:
+                    pass
+        for t in texts:
+            if t not in seen:
+                seen.add(t)
+                found.append(t)
+    return found
+
+
 def read_qr(bgr: np.ndarray) -> str | None:
     """Decode one QR from a camera frame (raw, then contrast-boosted)."""
-    if bgr is None or bgr.size == 0:
-        return None
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
-    for img in (gray, cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)):
-        try:
-            text, points, _ = _detector.detectAndDecode(img)
-        except cv2.error:
-            continue
-        if text:
-            return text
-    return None
+    texts = read_qrs(bgr)
+    return texts[0] if texts else None
 
 
 class RepeatGuard:
@@ -56,14 +81,19 @@ class RepeatGuard:
     def __init__(self, hold_s: float = 6.0):
         self.hold_s = hold_s
         self._last: dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def allow(self, person_id: str, now: float | None = None) -> bool:
         now = time.time() if now is None else now
-        last = self._last.get(person_id)
-        if last is not None and now - last < self.hold_s:
-            return False
-        self._last[person_id] = now
-        return True
+        with self._lock:
+            expired = [k for k, v in self._last.items() if now - v >= self.hold_s]
+            for k in expired:
+                del self._last[k]
+            last = self._last.get(person_id)
+            if last is not None and now - last < self.hold_s:
+                return False
+            self._last[person_id] = now
+            return True
 
 
 def frame_evidence_jpeg(bgr: np.ndarray, max_h: int = 480) -> bytes | None:

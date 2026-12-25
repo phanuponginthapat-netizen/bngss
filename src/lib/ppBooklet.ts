@@ -6,6 +6,7 @@ import { formatGPA } from "@/lib/gradeUtils";
  * ใช้ร่วมกับ openPrintWindow() จาก printUtils.ts
  */
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import { formatFullNameHtml, formatFullNamePlain } from "@/lib/nameFormat";
 import { currentThaiDate } from "@/lib/printUtils";
 import { BE_OFFSET } from "@/lib/dateBE";
@@ -174,36 +175,49 @@ export interface ClassBookletData {
 
 /** ดึงข้อมูลทั้งห้องในไม่กี่ query (ไม่มี N+1) */
 export async function loadClassBookletData(classroomId: string, opts: { semester?: number } = {}): Promise<ClassBookletData> {
-  const { data: classroom } = await supabase.from("classrooms").select("*").eq("id", classroomId).maybeSingle();
-  const { data: students = [] } = await supabase
-    .from("students")
-    .select("id, student_code, prefix, first_name, last_name")
-    .eq("classroom_id", classroomId)
-    .eq("status", "active")
-    .order("student_code");
+  const { data: classroom, error: classroomErr } = await supabase.from("classrooms").select("*").eq("id", classroomId).maybeSingle();
+  if (classroomErr) throw classroomErr;
+  const list = await fetchAllRows((from, to) =>
+    supabase
+      .from("students")
+      .select("id, student_code, prefix, first_name, last_name")
+      .eq("classroom_id", classroomId)
+      .eq("status", "active")
+      .order("student_code")
+      .order("id")
+      .range(from, to),
+  );
 
-  const list = students || [];
   const codes = list.map((s: any) => s.student_code).filter(Boolean);
   const ids = list.map((s: any) => s.id);
   if (!codes.length) return { classroom, students: [], subjects: [], scores: [], assessments: [], attendance: [] };
 
-  const scoreQuery = supabase.from("student_scores").select("*").in("student_code", codes);
-  const [{ data: subjects }, { data: scores }, { data: assessments }, { data: attendance }] = await Promise.all([
-    supabase.from("subjects").select("*"),
-    (opts.semester ? scoreQuery.eq("semester", opts.semester) : scoreQuery).order("academic_year").order("semester"),
-    supabase.from("student_assessment_scores").select("*, assessment_criteria(*)").in("student_id", ids),
+  const [subjects, scores, assessments, attendance] = await Promise.all([
+    fetchAllRows((from, to) =>
+      supabase.from("subjects").select("*").order("id").range(from, to),
+    ),
+    fetchAllRows((from, to) => {
+      let q = supabase.from("student_scores").select("*").in("student_code", codes);
+      if (opts.semester) q = q.eq("semester", opts.semester);
+      return q.order("academic_year").order("semester").order("id").range(from, to);
+    }),
+    fetchAllRows((from, to) =>
+      supabase.from("student_assessment_scores").select("*, assessment_criteria(*)").in("student_id", ids).order("id").range(from, to),
+    ),
     opts.semester
-      ? supabase.from("attendance").select("student_id, status").is("subject_id", null).in("student_id", ids).eq("semester", opts.semester)
-      : Promise.resolve({ data: [] as any[] }),
+      ? fetchAllRows((from, to) =>
+          supabase.from("attendance").select("student_id, status").is("subject_id", null).in("student_id", ids).eq("semester", opts.semester!).order("id").range(from, to),
+        )
+      : Promise.resolve([] as any[]),
   ]);
 
   return {
     classroom,
     students: list,
-    subjects: subjects || [],
-    scores: scores || [],
-    assessments: (assessments as any[]) || [],
-    attendance: (attendance as any[]) || [],
+    subjects,
+    scores,
+    assessments: assessments as any[],
+    attendance: attendance as any[],
   };
 }
 

@@ -18,14 +18,16 @@ import email.utils as _eut
 import os
 import threading
 import time
+import urllib.error
 import urllib.request
+from cloud_config import cloud_api_url
 
 # Public endpoints that return an accurate HTTP `Date` header.
 _SOURCES = [
     os.environ.get("FACEGATE_TIME_URL") or "",
-    (os.environ.get("FACEGATE_CLOUD_URL") or "https://xgochomleomzyasmtjjm.supabase.co/functions/v1/kiosk-api/ping").rstrip("/") + "/",
+    cloud_api_url(os.environ.get("FACEGATE_CLOUD_URL")).rstrip("/") + "/kiosk-api/ping",
     "https://www.google.com/generate_204",
-    "https://cloudflare.com/cdn-cgi/trace",
+    "https://www.cloudflare.com/cdn-cgi/trace",
 ]
 
 _lock = threading.Lock()
@@ -72,18 +74,29 @@ def timestamp() -> float:
     return time.time() + offset_seconds()
 
 
-def _fetch(url: str) -> float | None:
+def _fetch(url: str) -> tuple[float, float, float] | None:
+    raw = None
+    before = time.time()
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "FaceGate"})
         with urllib.request.urlopen(req, timeout=8) as res:  # noqa: S310
             raw = res.headers.get("Date")
+    except urllib.error.HTTPError as exc:
+        raw = exc.headers.get("Date") if exc.headers else None
     except Exception:  # noqa: BLE001
+        raw = None
+    after = time.time()
+    if not raw:
+        before = time.time()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "FaceGate"})
             with urllib.request.urlopen(req, timeout=8) as res:  # noqa: S310
                 raw = res.headers.get("Date")
+        except urllib.error.HTTPError as exc:
+            raw = exc.headers.get("Date") if exc.headers else None
         except Exception:  # noqa: BLE001
             return None
+        after = time.time()
     if not raw:
         return None
     try:
@@ -92,7 +105,7 @@ def _fetch(url: str) -> float | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=_dt.timezone.utc)
-    return parsed.timestamp()
+    return (parsed.timestamp(), before, after)
 
 
 def sync_now() -> bool:
@@ -101,11 +114,10 @@ def sync_now() -> bool:
     for url in _SOURCES:
         if not url:
             continue
-        before = time.time()
-        remote = _fetch(url)
-        if remote is None:
+        fetched = _fetch(url)
+        if fetched is None:
             continue
-        after = time.time()
+        remote, before, after = fetched
         # Date headers only carry whole seconds; centre on the request window.
         offset = remote + 0.5 - (before + after) / 2
         with _lock:

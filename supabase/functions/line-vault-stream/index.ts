@@ -48,6 +48,14 @@ Deno.serve(async (req) => {
 
     const admin = createClient(SUPABASE_URL, SERVICE);
     if (!item.storage_path && !item.drive_file_id && item.source === "line" && item.kind !== "note") {
+      const { data: callerData } = await userClient.auth.getUser();
+      const callerId = callerData?.user?.id;
+      if (!callerId) return new Response("unauthorized", { status: 401, headers: corsHeaders });
+      const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", callerId);
+      if (roleErr) return new Response("role_check_failed", { status: 503, headers: corsHeaders });
+      if ((roleRows || []).some((r: any) => String(r.role) === "observer")) {
+        return new Response("no_file", { status: 404, headers: corsHeaders });
+      }
       const recovered = await recoverLineVaultFile(admin, item, async (messageId) => {
         const token = await getSecret("LINE_VAULT_CHANNEL_ACCESS_TOKEN");
         if (!token) throw new Error("LINE Vault recovery is not configured");

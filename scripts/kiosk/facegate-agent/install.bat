@@ -20,7 +20,7 @@ set "SCRIPT_DIR=%~dp0"
 if exist "%SCRIPT_DIR%install.ps1" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%install.ps1"
 ) else (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$u='%CLOUD_URL%'; $z=Join-Path $env:TEMP 'facegate-agent.zip'; Invoke-WebRequest \"$u/downloads/facegate-agent-installer.zip\" -OutFile $z; $x=Join-Path $env:TEMP ('facegate-agent-' + [Guid]::NewGuid().ToString('N')); Expand-Archive $z $x -Force; & (Join-Path $x 'facegate-agent\install.ps1')"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$u=($env:FACEGATE_CLOUD_URL).TrimEnd('/'); if ($u -match '/functions/v1$') { $u='https://bngss.lovable.app' }; $z=Join-Path $env:TEMP 'facegate-agent.zip'; Invoke-WebRequest ($u + '/downloads/facegate-agent-installer.zip') -OutFile $z; $x=Join-Path $env:TEMP ('facegate-agent-' + [Guid]::NewGuid().ToString('N')); Expand-Archive $z $x -Force; try { & (Join-Path $x 'facegate-agent\install.ps1') } finally { Remove-Item $x -Recurse -Force -ErrorAction SilentlyContinue }"
 )
 echo.
 pause

@@ -11,7 +11,7 @@ def evaluate_school_scan(settings, direction=None, now=None):
         if not match:
             raise ValueError("Invalid school scan time")
         return int(match[1]) * 60 + int(match[2])
-    direction = direction or ("in" if minutes < minute(settings.get("face_scan_mode_cutoff", "12:00")) else "out")
+    direction = direction or ("in" if minutes < minute((settings.get("face_scan_mode_cutoff") or "12:00")) else "out")
     raw = settings.get("face_scan_entry_window" if direction == "in" else "face_scan_exit_window")
     if raw is None or raw == "":
         return {"allowed": True, "direction": direction, "reason": ""}

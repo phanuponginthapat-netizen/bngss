@@ -61,6 +61,25 @@ apt-get install -y --no-install-recommends plymouth plymouth-themes plymouth-lab
 THEME_DIR=/usr/share/plymouth/themes/smartschool
 install -d -m 755 "$THEME_DIR"
 
+fc-cache -f 2>/dev/null || true
+THAI_FONT_FILE=""
+if have fc-match; then
+  for q in "Noto Sans Thai:style=Bold" "Loma:style=Bold" "Norasi:style=Bold" "Noto Sans Thai" "Loma" "Waree"; do
+    f=$(fc-match -f '%{file}\n' "$q" 2>/dev/null || true)
+    [[ -n "$f" && -f "$f" ]] && { THAI_FONT_FILE="$f"; break; }
+  done
+fi
+[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/tlwg/*.ttf 2>/dev/null | head -1)"
+
+im_safe_text() {
+  local t="${1:-}"
+  t="${t//%/%%}"
+  case "$t" in
+    @*) t=" $t" ;;
+  esac
+  printf '%s' "$t"
+}
+
 LOGO_PATH="$THEME_DIR/logo.png"
 rm -f "$LOGO_PATH" "$LOGO_PATH.src"
 for _lu in "$CMS_LOGO_URL" "$CMS_LOGO_512" "$CMS_FAVICON" "${KIOSK_ORIGIN%/}/icon-512.png" "${KIOSK_ORIGIN%/}/icon-192.png"; do
@@ -76,23 +95,19 @@ rm -f "$LOGO_PATH.src"
 
 if [[ ! -s "$LOGO_PATH" ]] && have convert; then
   log "   ⚠ ใช้โลโก้ตัวอักษรแทน"
-  convert -size 320x320 xc:none -gravity center -fill white -pointsize 96 -font DejaVu-Sans-Bold \
-    -annotate 0 "$(printf '%s' "$CMS_NAME" | cut -c1-2)" PNG32:"$LOGO_PATH" 2>/dev/null || true
+  _initials="$(im_safe_text "$(printf '%s' "$CMS_NAME" | cut -c1-2)")"
+  convert -size 320x320 xc:none -gravity center -fill white -pointsize 96 -font "${THAI_FONT_FILE:-DejaVu-Sans-Bold}" \
+    -annotate 0 "$_initials" PNG32:"$LOGO_PATH" 2>/dev/null || true
 fi
 [[ -s "$LOGO_PATH" ]] || printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' | base64 -d >"$LOGO_PATH"
 
-fc-cache -f 2>/dev/null || true
-THAI_FONT_FILE=""
-if have fc-match; then
-  for q in "Noto Sans Thai:style=Bold" "Loma:style=Bold" "Norasi:style=Bold" "Noto Sans Thai" "Loma" "Waree"; do
-    f=$(fc-match -f '%{file}\n' "$q" 2>/dev/null || true)
-    [[ -n "$f" && -f "$f" ]] && { THAI_FONT_FILE="$f"; break; }
-  done
-fi
-[[ -z "$THAI_FONT_FILE" ]] && THAI_FONT_FILE="$(ls /usr/share/fonts/truetype/tlwg/*.ttf 2>/dev/null | head -1)"
-
 make_text_png() {
-  local text="$1" out="$2" size="${3:-36}" width="${4:-900}" height="${5:-90}"
+  local text out size width height
+  text="$(im_safe_text "$1")"
+  out="$2"
+  size="${3:-36}"
+  width="${4:-900}"
+  height="${5:-90}"
   rm -f "$out"
   if have convert; then
     [[ -n "$THAI_FONT_FILE" ]] && convert -background none -fill white -gravity center \

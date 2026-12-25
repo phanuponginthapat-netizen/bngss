@@ -5,6 +5,7 @@ import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { corsHeadersWithCron } from "../_shared/cors.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 import { fanout } from "../_shared/fanout.ts";
+import { addDaysBkkISO, bkkDateISO } from "../_shared/thaiDate.ts";
 
 const corsHeaders = corsHeadersWithCron;
 
@@ -22,11 +23,17 @@ type Agg = {
   sdq: number | null;
 };
 
+function isMissingTableError(err: any): boolean {
+  const code = String(err?.code || "");
+  const msg = String(err?.message || err || "");
+  return code === "42P01" || code === "PGRST205" || /does not exist|relation.*not.*found|schema cache/i.test(msg);
+}
+
 async function pageAll(query: (from: number, to: number) => any, pageSize = 1000): Promise<any[]> {
   const out: any[] = [];
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await query(from, from + pageSize - 1);
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     const rows = data || [];
     out.push(...rows);
     if (rows.length < pageSize) break;
@@ -46,12 +53,14 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const dryRun = body?.dryRun === true;
     const admin = makeAdmin();
-    const since = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+    const todayBkk = bkkDateISO(new Date());
+    const since = addDaysBkkISO(-WINDOW_DAYS);
 
     const students = await pageAll((from, to) =>
       admin.from("students")
         .select("id, student_code, prefix, first_name, last_name, classroom_id")
         .eq("status", "active")
+        .order("id", { ascending: true })
         .range(from, to));
 
     if (students.length === 0) return json({ students: 0, high: 0, medium: 0, low: 0 });
@@ -61,7 +70,7 @@ Deno.serve(async (req) => {
 
     // attendance in window
     const attendance = await pageAll((from, to) =>
-      admin.from("attendance").select("student_id, status").is("subject_id", null).gte("attendance_date", since).range(from, to));
+      admin.from("attendance").select("student_id, status").is("subject_id", null).gte("attendance_date", since).order("id", { ascending: true }).range(from, to));
     for (const a of attendance) {
       const row = agg.get(a.student_id);
       if (!row) continue;
@@ -72,7 +81,7 @@ Deno.serve(async (req) => {
     // negative behaviour in window
     const behavior = await pageAll((from, to) =>
       admin.from("behavior_records").select("student_id, behavior_type, created_at")
-        .eq("behavior_type", "negative").gte("created_at", since).range(from, to));
+        .eq("behavior_type", "negative").gte("created_at", `${since}T00:00:00+07:00`).order("id", { ascending: true }).range(from, to));
     for (const b of behavior) {
       const row = agg.get(b.student_id);
       if (row) row.negatives++;
@@ -82,23 +91,27 @@ Deno.serve(async (req) => {
     try {
       const remediation = await pageAll((from, to) =>
         admin.from("grade_remediation").select("student_id, original_grade, status")
-          .in("original_grade", ["0", "ร", "มส", "มผ"]).neq("status", "ผ่าน").range(from, to));
+          .in("original_grade", ["0", "ร", "มส", "มผ"]).neq("status", "ผ่าน").order("id", { ascending: true }).range(from, to));
       for (const r of remediation) {
         const row = agg.get(r.student_id);
         if (row) row.remediation++;
       }
-    } catch { /* table optional */ }
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+    }
 
     // latest SDQ per student
     try {
       const sdq = await pageAll((from, to) =>
         admin.from("sdq_records").select("student_id, total_difficulty, created_at")
-          .order("created_at", { ascending: false }).range(from, to));
+          .order("created_at", { ascending: false }).order("id", { ascending: true }).range(from, to));
       for (const s of sdq) {
         const row = agg.get(s.student_id);
         if (row && row.sdq === null && typeof s.total_difficulty === "number") row.sdq = s.total_difficulty;
       }
-    } catch { /* table optional */ }
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+    }
 
     const now = new Date().toISOString();
     const rows: any[] = [];
@@ -150,25 +163,30 @@ Deno.serve(async (req) => {
       });
     }
 
+    let notifyOk = true;
     if (!dryRun && rows.length > 0) {
       for (let i = 0; i < rows.length; i += 500) {
         const { error } = await admin.from("early_warnings").insert(rows.slice(i, i + 500));
         if (error) throw new Error(error.message);
       }
       if (counts.high > 0) {
-        fanout({
+        const fRes = await fanout({
           roles: ["admin", "director"],
           title: "ระบบเตือนภัยล่วงหน้า",
           body: `พบนักเรียนเสี่ยงสูง ${counts.high} คน และเสี่ยงปานกลาง ${counts.medium} คน`,
           type: "early_warning",
           severity: "warning",
           url: "/dashboard/admin/early-warning",
-          dedup_key: `early-warning-${now.slice(0, 10)}`,
-        }, admin).catch(() => {});
+          dedup_key: `early-warning-${todayBkk}`,
+        }, admin);
+        if (fRes && !fRes.ok) {
+          notifyOk = false;
+          console.error("early-warning-cron fanout failed:", fRes.status);
+        }
       }
     }
 
-    return json({ students: students.length, dryRun, saved: dryRun ? 0 : rows.length, ...counts });
+    return json({ ok: notifyOk, students: students.length, dryRun, saved: dryRun ? 0 : rows.length, ...counts }, notifyOk ? 200 : 502);
   } catch (e) {
     return json({ error: String(e) }, 500);
   }

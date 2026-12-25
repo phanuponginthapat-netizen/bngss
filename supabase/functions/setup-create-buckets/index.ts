@@ -33,10 +33,21 @@ Deno.serve(async (req) => {
     if (!uid) throw new Error("no session");
 
     const admin = makeAdmin();
-    const { data: role } = await admin.from("user_roles").select("role").eq("user_id", uid).eq("role", "admin").maybeSingle();
-    if (!role) throw new Error("admin only");
+    const { data: roleRows, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    if (roleErr) {
+      return new Response(JSON.stringify({ ok: false, error: "role_lookup_failed" }), {
+        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const roleList = (roleRows ?? []).map((r: any) => String(r.role));
+    if (roleList.includes("observer") || !roleList.includes("admin")) {
+      return new Response(JSON.stringify({ ok: false, error: "admin only" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
-    const { data: existing } = await admin.storage.listBuckets();
+    const { data: existing, error: listErr } = await admin.storage.listBuckets();
+    if (listErr) throw listErr;
     const have = new Set((existing ?? []).map((b: any) => b.name));
 
     const created: string[] = [];

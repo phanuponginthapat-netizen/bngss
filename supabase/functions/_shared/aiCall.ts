@@ -9,6 +9,7 @@ import { getSecret } from "./getSecret.ts";
 import { secretKeys } from "./secretKeys.ts";
 import { NO_LOVABLE_AI_MSG } from "./standalone.ts";
 import { modelCandidates, isModelNotFound } from "./modelAliases.ts";
+import { todayBangkokISO } from "./thaiDate.ts";
 import { generateResponse } from "npm:@lovable.dev/ai-gateway@0.1.11";
 
 const TIMEOUT_MSG = "AI ใช้เวลาตอบนานเกินไป กรุณาตรวจข้อความก่อนลองใหม่";
@@ -122,17 +123,23 @@ async function loadProviders(vision: boolean): Promise<ProviderRow[]> {
     // Enforce monthly_call_limit: drop providers that hit cap this month
     const withLimits = list.filter((p) => p.monthly_call_limit && p.monthly_call_limit > 0);
     if (withLimits.length) {
-      const start = new Date();
-      start.setDate(1); start.setHours(0, 0, 0, 0);
-      const { data: counts } = await sb
-        .from("ai_usage_logs")
-        .select("provider_id")
-        .gte("created_at", start.toISOString())
-        .in("provider_id", withLimits.map((p) => p.id));
+      const monthStart = new Date(`${todayBangkokISO().slice(0, 7)}-01T00:00:00+07:00`).toISOString();
+      const ids = withLimits.map((p) => p.id);
       const tally: Record<string, number> = {};
-      (counts || []).forEach((r: any) => {
-        if (r.provider_id) tally[r.provider_id] = (tally[r.provider_id] || 0) + 1;
-      });
+      for (let from = 0; ; from += 1000) {
+        const { data: counts, error: cntErr } = await sb
+          .from("ai_usage_logs")
+          .select("provider_id")
+          .gte("created_at", monthStart)
+          .in("provider_id", ids)
+          .order("id")
+          .range(from, from + 999);
+        if (cntErr) throw cntErr;
+        for (const r of counts || []) {
+          if ((r as any).provider_id) tally[(r as any).provider_id] = (tally[(r as any).provider_id] || 0) + 1;
+        }
+        if (!counts || counts.length < 1000) break;
+      }
       list = list.filter((p) => {
         if (!p.monthly_call_limit || p.monthly_call_limit <= 0) return true;
         return (tally[p.id] || 0) < p.monthly_call_limit;
@@ -237,7 +244,7 @@ export async function aiCall(opts: AICallOpts): Promise<AIResult> {
 
         const r = await fetch(p.base_url, {
           method: "POST",
-          signal: isChat(opts.functionName) ? AbortSignal.timeout(10000) : undefined,
+          signal: AbortSignal.timeout(isChat(opts.functionName) ? 10000 : 60000),
           headers,
           body: JSON.stringify(body),
         });

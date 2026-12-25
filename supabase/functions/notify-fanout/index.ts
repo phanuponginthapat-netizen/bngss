@@ -8,6 +8,7 @@ import { pushOne } from "../_shared/webPush.ts";
 import { sendFcm } from "../_shared/fcmPush.ts";
 
 import { corsHeaders } from "../_shared/cors.ts";
+import { timingSafeEqualStr } from "../_shared/callerAuth.ts";
 
 type Severity = "info" | "success" | "warning" | "critical";
 type LinePrefKey = "face_scan_alerts" | "attendance_alerts" | "behavior_alerts" | "grade_alerts" | "news_alerts";
@@ -123,7 +124,7 @@ Deno.serve(async (req) => {
     }
     let callerId: string | null = null;
     let callerIsStaff = false;
-    if (token !== serviceKey) {
+    if (!timingSafeEqualStr(token, serviceKey)) {
       const { data: userData, error: userErr } = await admin.auth.getUser(token);
       if (userErr || !userData?.user) {
         return new Response(JSON.stringify({ error: "Unauthorized" }), {

@@ -2,7 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 
 /**
  * ตัดสินใจว่าหลัง login เสร็จควรพาไปหน้าไหน
- * - ถ้าเครื่องเป็น Kiosk Student mode + user เป็น student → /dashboard/n (Agent page)
+ * - ถ้าเครื่องเป็น Kiosk Student mode + user เป็น student → /dashboard/monitor/agent (Agent page)
  * - อื่น ๆ → ค่า default (โดยปกติ /dashboard)
  */
 export async function resolvePostLoginRedirect(defaultTarget: string): Promise<string> {
@@ -22,7 +22,7 @@ export async function resolvePostLoginRedirect(defaultTarget: string): Promise<s
     mode = v?.mode;
 
     if (userRole === "student" && mode === "student") {
-      return "/dashboard/n";
+      return "/dashboard/monitor/agent";
     }
   } catch { /* ignore, fall back to default */ }
   return defaultTarget;

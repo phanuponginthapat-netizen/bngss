@@ -107,8 +107,30 @@ const PROVIDER_CFG: Record<PoolProvider, {
     }),
     buildBody: (model, messages, opts) => {
       // Extract system + user/assistant for Anthropic format
-      const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
-      const rest = messages.filter((m) => m.role !== "system");
+      const toText = (c: any): string => {
+        if (typeof c === "string") return c;
+        if (Array.isArray(c)) return c.map((p: any) => typeof p === "string" ? p : p?.type === "text" ? String(p.text || "") : "").filter(Boolean).join("\n");
+        return "";
+      };
+      const toAnthropicContent = (c: any): any => {
+        if (typeof c === "string") return c;
+        if (!Array.isArray(c)) return "";
+        const blocks: any[] = [];
+        for (const p of c) {
+          if (typeof p === "string") blocks.push({ type: "text", text: p });
+          else if (p?.type === "text") blocks.push({ type: "text", text: String(p.text || "") });
+          else if (p?.type === "image_url" && typeof p?.image_url?.url === "string") {
+            const m = p.image_url.url.match(/^data:([^;]+);base64,(.+)$/);
+            if (m) blocks.push({ type: "image", source: { type: "base64", media_type: m[1], data: m[2] } });
+          }
+        }
+        return blocks.length ? blocks : "";
+      };
+      const system = messages.filter((m) => m.role === "system").map((m) => toText(m.content)).filter(Boolean).join("\n\n");
+      const rest = messages.filter((m) => m.role !== "system").map((m) => ({
+        role: m.role,
+        content: toAnthropicContent(m.content),
+      }));
       const body: any = {
         model,
         messages: rest,
@@ -145,45 +167,51 @@ async function loadKeys(provider: PoolProvider): Promise<KeyRow[]> {
   const client = sb();
 
   // Reset used_today + clear cooldown if expired
-  await client.from("ai_provider_keys")
+  const { error: resetErr } = await client.from("ai_provider_keys")
     .update({ used_today: 0, last_reset_date: today })
     .eq("provider_type", provider)
     .lt("last_reset_date", today);
+  if (resetErr) console.warn("keyPool reset used_today error:", resetErr.message);
 
-  await client.from("ai_provider_keys")
+  const { error: cdErr } = await client.from("ai_provider_keys")
     .update({ status: "active", cooldown_until: null })
     .eq("provider_type", provider)
     .eq("status", "cooldown")
     .lt("cooldown_until", new Date().toISOString());
+  if (cdErr) console.warn("keyPool clear cooldown error:", cdErr.message);
 
-  const { data } = await client.from("ai_provider_keys")
+  const { data, error: loadErr } = await client.from("ai_provider_keys")
     .select("id,api_key,label,status,used_today,cooldown_until,last_reset_date")
     .eq("provider_type", provider)
     .eq("status", "active")
     .order("used_today", { ascending: true })
     .limit(20);
+  if (loadErr) throw new Error(`keyPool load failed: ${loadErr.message}`);
 
   return (data as KeyRow[]) || [];
 }
 
 async function markCooldown(id: string, error: string, minutes = 60) {
   const until = new Date(Date.now() + minutes * 60_000).toISOString();
-  await sb().from("ai_provider_keys").update({
+  const { error: updErr } = await sb().from("ai_provider_keys").update({
     status: "cooldown",
     cooldown_until: until,
     last_error: error.slice(0, 300),
   }).eq("id", id);
+  if (updErr) console.warn("keyPool markCooldown error:", updErr.message);
 }
 
 async function markUsed(id: string) {
   // increment using rpc-like update (best-effort)
   const client = sb();
-  const { data } = await client.from("ai_provider_keys").select("used_today,used_total").eq("id", id).maybeSingle();
-  await client.from("ai_provider_keys").update({
+  const { data, error: selErr } = await client.from("ai_provider_keys").select("used_today,used_total").eq("id", id).maybeSingle();
+  if (selErr) { console.warn("keyPool markUsed select error:", selErr.message); return; }
+  const { error: updErr } = await client.from("ai_provider_keys").update({
     used_today: ((data as any)?.used_today || 0) + 1,
     used_total: ((data as any)?.used_total || 0) + 1,
     last_used_at: new Date().toISOString(),
   }).eq("id", id);
+  if (updErr) console.warn("keyPool markUsed update error:", updErr.message);
 }
 
 export interface PoolCallOpts {
@@ -221,7 +249,7 @@ export async function callWithPool(provider: PoolProvider, opts: PoolCallOpts): 
 
   const logPool = async (model: string, ok: boolean, started: number, usage?: any, err?: string) => {
     try {
-      await sb().from("ai_usage_logs").insert({
+      const { error: logErr } = await sb().from("ai_usage_logs").insert({
         provider_id: null,
         provider_name: `pool:${provider}`,
         model,
@@ -234,6 +262,7 @@ export async function callWithPool(provider: PoolProvider, opts: PoolCallOpts): 
         error_message: err?.slice(0, 500) || null,
         latency_ms: Date.now() - started,
       });
+      if (logErr) console.warn("keyPool logPool error:", logErr.message);
     } catch { /* บันทึกไม่ได้ไม่ควรทำให้งาน AI ล้ม */ }
   };
 
@@ -243,7 +272,7 @@ export async function callWithPool(provider: PoolProvider, opts: PoolCallOpts): 
       try {
         const r = await fetch(cfg.url, {
           method: "POST",
-          signal: opts.functionName?.startsWith("ai-chat") ? AbortSignal.timeout(20000) : undefined,
+          signal: AbortSignal.timeout(opts.functionName?.startsWith("ai-chat") ? 20000 : 60000),
           headers: cfg.buildHeaders(k.api_key),
           body: JSON.stringify(cfg.buildBody(model, opts.messages, opts)),
         });

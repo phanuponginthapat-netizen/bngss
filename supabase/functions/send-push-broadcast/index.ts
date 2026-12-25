@@ -22,11 +22,19 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { data: subs, error } = await admin
-      .from("push_subscriptions")
-      .select("id,endpoint,p256dh,auth,provider,device_token");
-    if (error) throw error;
-    if (!subs?.length) {
+    const subs: any[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data: chunk, error } = await admin
+        .from("push_subscriptions")
+        .select("id,endpoint,p256dh,auth,provider,device_token")
+        .order("id", { ascending: true })
+        .range(offset, offset + 999);
+      if (error) throw error;
+      const rows = chunk ?? [];
+      subs.push(...rows);
+      if (rows.length < 1000) break;
+    }
+    if (!subs.length) {
       return new Response(JSON.stringify({ sent: 0, total: 0 }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -34,18 +42,24 @@ Deno.serve(async (req) => {
 
     let sent = 0, failed = 0;
     const errors: string[] = [];
-    await Promise.all(subs.map(async (s: any) => {
-      const isFcm = s.provider === "fcm" && !!s.device_token;
-      const r = isFcm
-        ? await sendFcm(s.device_token, { title, body, url, tag })
-        : await pushOne(s, { title, body, url, tag });
-      if (r.ok) sent++;
-      else {
-        failed++;
-        if (r.gone) await admin.from("push_subscriptions").delete().eq("id", s.id);
-        if (!r.skipped && r.error && errors.length < 5) errors.push(`${r.status ?? "?"}: ${r.error}`);
-      }
-    }));
+    const CHUNK = 50;
+    for (let i = 0; i < subs.length; i += CHUNK) {
+      await Promise.all(subs.slice(i, i + CHUNK).map(async (s: any) => {
+        const isFcm = s.provider === "fcm" && !!s.device_token;
+        const r = isFcm
+          ? await sendFcm(s.device_token, { title, body, url, tag })
+          : await pushOne(s, { title, body, url, tag });
+        if (r.ok) sent++;
+        else {
+          failed++;
+          if (r.gone) {
+            const { error: delErr } = await admin.from("push_subscriptions").delete().eq("id", s.id);
+            if (delErr) console.warn("send-push-broadcast delete sub failed:", s.id, delErr.message);
+          }
+          if (!r.skipped && r.error && errors.length < 5) errors.push(`${r.status ?? "?"}: ${r.error}`);
+        }
+      }));
+    }
 
     return new Response(JSON.stringify({ sent, failed, total: subs.length, errors }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

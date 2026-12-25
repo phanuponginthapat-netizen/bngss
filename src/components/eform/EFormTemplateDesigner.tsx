@@ -153,7 +153,7 @@ const EFormTemplateDesigner = ({ initialHtml, initialFields, onChange, headerExt
     },
 
     onUpdate: ({ editor }) => {
-      onChange(editor.getHTML(), fields);
+      if (!editor.isDestroyed && editor.schema) onChange(editor.getHTML(), fields);
     },
   });
   editorRef.current = editor;
@@ -163,7 +163,7 @@ const EFormTemplateDesigner = ({ initialHtml, initialFields, onChange, headerExt
 
   // Push field changes upward
   useEffect(() => {
-    if (editor) onChange(editor.getHTML(), fields);
+    if (editor && !editor.isDestroyed && editor.schema) onChange(editor.getHTML(), fields);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fields]);
 

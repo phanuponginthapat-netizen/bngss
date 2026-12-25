@@ -6,6 +6,7 @@ import { corsHeadersWithCron as corsHeaders } from "../_shared/cors.ts";
 import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { readDigestRows, resolveDigestStatuses, markMissingAsAbsent } from "../_shared/attendanceDigest.ts";
 import { notifyLine } from "../_shared/fanout.ts";
+import { getPublicOrigin } from "../_shared/appConfig.ts";
 
 // เกณฑ์เริ่มถือว่า "สาย" (เวลาท้องถิ่นไทย HH:MM)
 const DEFAULT_LATE_THRESHOLD = "08:00";
@@ -20,7 +21,7 @@ function bangkokTodayISO(): string {
 
 function bangkokTimeHHMM(d: Date): string {
   const fmt = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false,
+    timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23",
   });
   return fmt.format(d);
 }
@@ -49,7 +50,7 @@ serve(async (req) => {
       readDigestRows<any>((a,b)=>sb.from("attendance").select("student_id,status").is("subject_id",null).eq("attendance_date",targetDate).order("id").range(a,b)),
     ]);
     const statuses = resolveDigestStatuses(attendance,logs,threshold);
-    markMissingAsAbsent(statuses, students.map(s=>s.id), targetDate < bangkokTodayISO() ? "23:59:59" : new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Bangkok",hour12:false}), settings.clock_in_end || threshold);
+    markMissingAsAbsent(statuses, students.map(s=>s.id), targetDate < bangkokTodayISO() ? "23:59:59" : new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Bangkok",hour12:false,hourCycle:"h23"}), settings.clock_in_end || threshold);
 
     // 3) นับ มา / สาย / ขาด ต่อชั้นเรียน
     let present = 0, late = 0, absent = 0, unrecorded = 0, leave = 0;
@@ -74,7 +75,7 @@ serve(async (req) => {
 
     const onTime = present - late;
     const dateTH = new Date(targetDate + "T00:00:00+07:00")
-      .toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      .toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
     // ห้องที่ขาดเยอะที่สุด top 5
     const topAbsent = Array.from(byClass.entries())
@@ -123,10 +124,11 @@ serve(async (req) => {
       .select("setting_value")
       .eq("setting_key", "dashboard_base_url")
       .maybeSingle();
-    const baseUrl = ((urlSetting?.setting_value as string) || Deno.env.get("PUBLIC_ORIGIN") || Deno.env.get("APP_URL") || "").replace(/\/+$/, "");
+    const fallbackOrigin = await getPublicOrigin().catch(() => "https://bngss.online");
+    const baseUrl = ((urlSetting?.setting_value as string) || fallbackOrigin).replace(/\/+$/, "");
     const reportUrl = `${baseUrl}/dashboard/student/face-scan?date=${targetDate}`;
 
-    let lineResult: any = { skipped: true };
+    let lineResult: any = { ok: true, skipped: true };
     if (sendLine) {
       // ส่งให้ ครู / ผอ / แอดมิน ผ่าน notify-line (จะใช้ LINE ID ที่ผูกบัญชีไว้)
       lineResult = await notifyLine({
@@ -140,16 +142,17 @@ serve(async (req) => {
       });
     }
 
+    const ok = !sendLine || lineResult?.ok !== false;
     return new Response(
       JSON.stringify({
-        ok: true,
+        ok,
         date: targetDate,
         threshold,
         stats: { total: totalStudents, present, on_time: onTime, late, absent, leave, unrecorded, percent: pct },
         top_absent_classes: topAbsent.map(([c, v]) => ({ classroom: c, absent: v.absent, total: v.total })),
         line: lineResult,
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      { status: ok ? 200 : 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e: any) {
     console.error("face-scan-daily-report error:", e);

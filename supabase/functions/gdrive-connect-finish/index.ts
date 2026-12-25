@@ -96,8 +96,13 @@ function sanitizeReturnUrl(value: string | null, fallbackOrigin: string) {
   if (!value) return fallback;
   try {
     const url = new URL(value.startsWith("http") ? value : `${fallbackOrigin}${value.startsWith("/") ? value : `/${value}`}`);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return fallback;
     const hostname = url.hostname.toLowerCase();
     const envOrigins = [
+      fallbackOrigin,
+      "https://bngss.online",
+      "https://www.bngss.online",
+      "https://bngss.lovable.app",
       Deno.env.get("APP_URL"),
       Deno.env.get("PUBLIC_ORIGIN"),
       ...(Deno.env.get("ALLOWED_RETURN_ORIGINS") ?? "").split(","),
@@ -107,9 +112,6 @@ function sanitizeReturnUrl(value: string | null, fallbackOrigin: string) {
       .map((v) => { try { return new URL(v).origin; } catch { return ""; } });
     const allowed = hostname === "localhost"
       || hostname === "127.0.0.1"
-      || hostname.endsWith(".vercel.app")
-      || hostname.endsWith(".pages.dev")
-      || hostname.endsWith(".netlify.app")
       || envOrigins.includes(url.origin);
     return allowed ? url.toString() : fallback;
   } catch {
@@ -121,33 +123,26 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   const url = new URL(req.url);
   const body = await readCallbackBody(req);
-  const directConnectionKey = pickParam(url, body, [
-    "connection_key",
-    "app_user_connection_key",
-    "credential_key",
-    "key",
-  ]);
-  const exchangeCode = pickParam(url, body, ["code", "connection_code", "authorization_code"]);
-  const appUserId = pickParam(url, body, ["lovable_app_user_id", "app_user_id", "user_id"]);
-  const externalUserId = pickParam(url, body, ["external_user_id", "provider_user_id", "provider_account_id"]);
   const errorParam = pickParam(url, body, ["error", "error_code"]);
   const returnTo = pickParam(url, body, ["return_to", "return_url"]);
-  const stateExpiresAt = pickParam(url, body, ["state_exp"]);
-  const stateSignature = pickParam(url, body, ["state_sig"]);
 
-  const { getPublicOrigin } = await import("../_shared/appConfig.ts");
-  const appOrigin = req.headers.get("origin") ?? Deno.env.get("APP_URL") ?? await getPublicOrigin();
-  const back = (msg: string) => {
-    const u = new URL(sanitizeReturnUrl(returnTo, appOrigin));
-    u.searchParams.set("drive_status", msg);
-    return Response.redirect(u.toString(), 302);
+  const resolveAppOrigin = async () => {
+    const explicit = Deno.env.get("PUBLIC_ORIGIN") || Deno.env.get("APP_URL");
+    if (explicit) return explicit.replace(/\/+$/, "");
+    const { getPublicOrigin } = await import("../_shared/appConfig.ts");
+    return await getPublicOrigin().catch(() => "https://bngss.online");
   };
 
   // === Standalone: callback จาก Google OAuth โดยตรง ===
   const nativeState = url.searchParams.get("state");
   if (nativeState && await hasNativeGoogleOAuth()) {
     const parsed = await verifyState(nativeState);
-    if (!parsed) return back("error:bad_state");
+    const appOrigin = await resolveAppOrigin();
+    if (!parsed) {
+      const u = new URL(sanitizeReturnUrl(returnTo, appOrigin));
+      u.searchParams.set("drive_status", "error:bad_state");
+      return Response.redirect(u.toString(), 302);
+    }
     const nativeBack = (msg: string) => {
       const u = new URL(sanitizeReturnUrl(parsed.r, appOrigin));
       u.searchParams.set("drive_status", msg);
@@ -166,12 +161,11 @@ Deno.serve(async (req) => {
         Deno.env.get("SUPABASE_URL")!,
         Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
       );
-      const { error } = await admin.from("app_user_connections").upsert({
+      const payload: Record<string, unknown> = {
         user_id: parsed.u,
         connector_id: "google_drive",
         auth_mode: "google_oauth",
         connection_key: null,
-        refresh_token: tokens.refresh_token ?? null,
         access_token: tokens.access_token,
         access_token_expires_at: new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString(),
         external_user_id: info?.sub ?? parsed.u,
@@ -180,7 +174,9 @@ Deno.serve(async (req) => {
         scopes: tokens.scope ? tokens.scope.split(" ") : null,
         connected_at: new Date().toISOString(),
         revoked_at: null,
-      }, { onConflict: "user_id,connector_id" });
+      };
+      if (tokens.refresh_token) payload.refresh_token = tokens.refresh_token;
+      const { error } = await admin.from("app_user_connections").upsert(payload, { onConflict: "user_id,connector_id" });
       if (error) {
         console.error("db upsert failed", error);
         return nativeBack(`error:${error.code ?? "db"}`);
@@ -191,6 +187,13 @@ Deno.serve(async (req) => {
       return nativeBack("error:exchange_failed");
     }
   }
+
+  const appOrigin = await resolveAppOrigin();
+  const back = (msg: string) => {
+    const u = new URL(sanitizeReturnUrl(returnTo, appOrigin));
+    u.searchParams.set("drive_status", msg);
+    return Response.redirect(u.toString(), 302);
+  };
 
   if (errorParam) return back(`error:${errorParam}`);
 

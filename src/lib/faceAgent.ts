@@ -58,15 +58,16 @@ export async function probeFaceAgent(force = false): Promise<AgentHealth | null>
   if (!force && health && now - probedAt < 60_000) return health;
   if (probing) return probing;
   probing = (async () => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 1500);
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 1500);
       const res = await fetch(`${baseUrl()}/health`, { signal: ctrl.signal });
-      clearTimeout(t);
       const data = res.ok ? ((await res.json()) as AgentHealth) : null;
       health = data?.ok ? data : null;
     } catch {
       health = null;
+    } finally {
+      clearTimeout(t);
     }
     if (!health) {
       const { onDeviceFaceAllowed, loadOnDeviceFace } = await import("@/lib/onDeviceFace");
@@ -132,17 +133,20 @@ export async function agentScanFrame(
   }
   const jpeg = await toJpegBlob(source, opts?.maxWidth ?? 640);
   if (!jpeg) return null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 2500);
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 2500);
     const res = await fetch(`${baseUrl()}/scan`, {
       method: "POST",
       body: jpeg.blob,
       headers: { "Content-Type": "image/jpeg" },
       signal: ctrl.signal,
     });
-    clearTimeout(t);
-    if (!res.ok) return null;
+    if (!res.ok) {
+      health = null;
+      probedAt = Date.now();
+      return null;
+    }
     const data = (await res.json()) as { faces?: AgentFace[] };
     lastFrameFaceCount = (data.faces || []).length;
     const inv = 1 / (jpeg.scale || 1);
@@ -156,6 +160,8 @@ export async function agentScanFrame(
     health = null;
     probedAt = Date.now();
     return null;
+  } finally {
+    clearTimeout(t);
   }
 }
 
@@ -165,21 +171,22 @@ export async function agentEmbedImage(
   opts?: { crop?: boolean; timeoutMs?: number },
 ): Promise<AgentFace[] | null> {
   if (!faceAgentReady() || isOnDevice()) return null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 8000);
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? 8000);
     const res = await fetch(`${baseUrl()}/embed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl, crop: !!opts?.crop }),
       signal: ctrl.signal,
     });
-    clearTimeout(t);
     if (!res.ok) return null;
     const data = (await res.json()) as { faces?: AgentFace[] };
     return data.faces || [];
   } catch {
     return null;
+  } finally {
+    clearTimeout(t);
   }
 }
 

@@ -16,6 +16,7 @@ import { ClipboardList, Send, Loader2, Trash2, Users, CheckCircle2, Clock, Alert
 import { TaskAttachmentViewer } from "@/components/tasks/TaskAttachmentViewer";
 import { saveErrorMessage } from "@/lib/saveError";
 import { swal } from "@/lib/swal";
+import { todayBangkok } from "@/lib/dateBE";
 
 type Priority = "high" | "normal" | "low";
 
@@ -104,7 +105,7 @@ export default function StaffTasksPage() {
 
     setSaving(true);
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayBangkok();
 
       // อัปโหลดรูปแนบ (ถ้ามี)
       const uploaded: { path: string; name: string }[] = [];

@@ -87,3 +87,18 @@ verify_jwt = false
 
 [functions.sync-legacy-scans]
 verify_jwt = false
+
+# LIFF access token (ไม่ใช่ Supabase JWT) — ตรวจกับ LINE verify endpoint เองในฟังก์ชัน
+[functions.liff-submit-leave]
+verify_jwt = false
+
+# ตู้สแกนใบหน้า — ตรวจ x-device-key หรือ admin/director JWT เองในฟังก์ชัน
+[functions.kiosk-face-download]
+verify_jwt = false
+
+[functions.kiosk-face-register]
+verify_jwt = false
+
+# กล้อง CCTV WizMind — ตรวจ x-bridge-key เองในฟังก์ชัน
+[functions.wizmind-bridge]
+verify_jwt = false

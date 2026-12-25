@@ -61,6 +61,8 @@ function BulkStudents() {
       supabase.from("students").select("id, first_name, last_name, classroom_id, status, classrooms:classroom_id(grade_level, name)").limit(2000),
       supabase.from("classrooms").select("id, name, grade_level").order("grade_level"),
     ]);
+    if (s.error) toast.error("โหลดรายชื่อนักเรียนไม่สำเร็จ: " + s.error.message);
+    if (c.error) toast.error("โหลดห้องเรียนไม่สำเร็จ: " + c.error.message);
     setStudents(((s.data as unknown) as Student[]) || []);
     setClassrooms((c.data as Classroom[]) || []);
     setLoading(false);
@@ -97,11 +99,22 @@ function BulkStudents() {
     if (!moveTo || selected.size === 0) return toast.error("เลือกห้องเรียนและนักเรียน");
     setBusy(true);
     const ids = Array.from(selected);
-    const { error } = await supabase.from("students").update({ classroom_id: moveTo }).in("id", ids);
+    const { data, error } = await supabase
+      .from("students")
+      .update({ classroom_id: moveTo })
+      .in("id", ids)
+      .eq("status", "active")
+      .select("id");
     setBusy(false);
     if (error) return toast.error("ย้ายไม่สำเร็จ: " + error.message);
-    toast.success(`ย้ายนักเรียน ${ids.length} คนเรียบร้อย`);
-    logAudit({ action: "bulk_move_students", target_table: "students", details: { count: ids.length, classroom_id: moveTo } });
+    const moved = data?.length ?? 0;
+    const skipped = ids.length - moved;
+    toast.success(
+      skipped > 0
+        ? `ย้ายนักเรียนสถานะ active ${moved} คน (ข้ามที่ไม่ใช่ active ${skipped} คน)`
+        : `ย้ายนักเรียน ${moved} คนเรียบร้อย`,
+    );
+    logAudit({ action: "bulk_move_students", target_table: "students", details: { count: moved, skipped, classroom_id: moveTo } });
     setSelected(new Set());
     load();
   };

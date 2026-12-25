@@ -40,11 +40,18 @@ Deno.serve(async (req) => {
     const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
     const { data: u } = await sb.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
     if (!u?.user) return j({ error: "กรุณาเข้าสู่ระบบ" }, 401);
+    const { data: roleRows, error: roleErr } = await sb.from("user_roles").select("role").eq("user_id", u.user.id);
+    if (roleErr) return j({ error: "ตรวจสอบสิทธิ์ไม่สำเร็จ" }, 500);
+    if ((roleRows ?? []).some((r: any) => r.role === "observer")) {
+      return j({ error: "บัญชีผู้สังเกตการณ์ไม่สามารถใช้งานฟังก์ชันนี้ได้" }, 403);
+    }
     const { data: staff } = await sb.rpc("is_staff_any", { _uid: u.user.id });
     if (!staff) return j({ error: "เฉพาะครู/บุคลากร" }, 403);
 
     const { image_base64, question_count, student_code_digits, choice_format } = await req.json();
-    if (!image_base64) return j({ error: "image_base64 required" }, 400);
+    if (!image_base64 || typeof image_base64 !== "string") return j({ error: "image_base64 required" }, 400);
+    const MAX_IMAGE_B64 = Math.ceil((10 * 1024 * 1024) / 3) * 4 + 128;
+    if (image_base64.length > MAX_IMAGE_B64) return j({ error: "รูปภาพใหญ่เกิน 10MB" }, 413);
 
     const digits = Math.max(1, Math.min(10, Number(student_code_digits) || 5));
     const qCount = Math.max(1, Math.min(300, Number(question_count) || 20));
@@ -66,6 +73,7 @@ Detect the student code and the answer for each question using the printed label
       json: true,
       temperature: 0.1,
       functionName: "exam-grade",
+      userId: u.user.id,
       messages: [
         { role: "system", content: SYS },
         {
@@ -81,7 +89,9 @@ Detect the student code and the answer for each question using the printed label
     let parsed: any = {};
     try { parsed = JSON.parse(result.content); } catch {
       const m = result.content.match(/\{[\s\S]*\}/);
-      if (m) parsed = JSON.parse(m[0]);
+      if (m) {
+        try { parsed = JSON.parse(m[0]); } catch { parsed = {}; }
+      }
     }
 
     // === Output validation: normalize + sanitize before returning ===

@@ -26,6 +26,7 @@ import {
 } from "../_shared/driveFileStore.ts";
 import { getSecret } from "../_shared/getSecret.ts";
 import { secretKeys } from "../_shared/secretKeys.ts";
+import { timingSafeEqualStr } from "../_shared/callerAuth.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 import { NEVER_OFFLOAD, verifyCopy } from "../_shared/storageSafety.ts";
 import { inventoryRows, storageFootprint } from "../_shared/storageInventory.ts";
@@ -47,7 +48,7 @@ async function resolveCallerUser(req: Request, admin: any): Promise<{ userId: st
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token) return { userId: null, roles: [] };
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (serviceKey && token === serviceKey) {
+  if (serviceKey && timingSafeEqualStr(token, serviceKey)) {
     return { userId: "service", roles: ["admin"] };
   }
   const { data, error } = await admin.auth.getUser(token);
@@ -198,7 +199,10 @@ Deno.serve(async (req) => {
       if (params.sizeBytes != null && Number(params.sizeBytes) > 0 && sizeBytes !== Number(params.sizeBytes)) {
         return json({ error: "Uploaded file size mismatch" }, 400);
       }
-      const mime = meta.mimeType || String(params.contentType || "application/octet-stream");
+      const mime = String(meta.mimeType || params.contentType || "application/octet-stream").split(";")[0].trim().toLowerCase();
+      if (!ALLOWED_UPLOAD_MIME.has(mime)) {
+        return json({ error: `Unsupported file type: ${mime}` }, 400);
+      }
       const isPublic = isPubliclyReadable(bucket, path);
       if (isPublic) await makeDriveFilePublic(driveFileId).catch(() => {});
 
@@ -352,12 +356,26 @@ Deno.serve(async (req) => {
         .in("file_path", normPaths);
       if (error) return json({ error: error.message }, 500);
       const removed: string[] = [];
+      const failed: Array<{ path: string; error: string }> = [];
       for (const row of rows || []) {
-        await deleteFile(row.drive_file_id).catch((e) => console.warn("drive delete:", e?.message || e));
-        await supabaseAdmin.from("cold_storage_registry").delete().eq("id", row.id);
+        try {
+          await deleteFile(row.drive_file_id);
+        } catch (e: any) {
+          const msg = String(e?.message || e);
+          if (!/404|not\s*found/i.test(msg)) {
+            console.warn("drive delete:", msg);
+            failed.push({ path: row.file_path, error: msg });
+            continue;
+          }
+        }
+        const { error: delErr } = await supabaseAdmin.from("cold_storage_registry").delete().eq("id", row.id);
+        if (delErr) {
+          failed.push({ path: row.file_path, error: delErr.message });
+          continue;
+        }
         removed.push(row.file_path);
       }
-      return json({ success: true, removed });
+      return json({ success: failed.length === 0, removed, failed }, failed.length > 0 ? 500 : 200);
     }
 
     // -------------------------------------------------------------
@@ -550,7 +568,7 @@ Deno.serve(async (req) => {
       const cutoffIso = new Date(Date.now() - olderThanDays * 86400000).toISOString();
       const limit = Number(params.max_files ?? 300);
 
-      const { data: dupes = [] } = await supabaseAdmin
+      const { data: dupes, error: dupesErr } = await supabaseAdmin
         .from("line_vault_items")
         .select("id, storage_path, thumbnail_path, size_bytes")
         .not("drive_file_id", "is", null)
@@ -558,6 +576,7 @@ Deno.serve(async (req) => {
         .lt("created_at", cutoffIso)
         .order("created_at", { ascending: true })
         .limit(limit);
+      if (dupesErr) throw new Error(`Failed reading duplicate vault items: ${dupesErr.message}`);
 
       let dedupedBytes = 0;
       let dedupedCount = 0;
@@ -602,7 +621,8 @@ Deno.serve(async (req) => {
         .eq("enabled", true)
         .not("quota_mb", "is", null);
       if (onlyBuckets.length > 0) query = query.in("bucket", onlyBuckets);
-      const { data: policies = [] } = await query.order("priority", { ascending: true });
+      const { data: policies, error: polErr } = await query.order("priority", { ascending: true });
+      if (polErr) throw new Error(`Failed reading storage policies: ${polErr.message}`);
 
       let moved = 0;
       let freed = 0;
@@ -614,14 +634,18 @@ Deno.serve(async (req) => {
         if (NEVER_OFFLOAD.has(bucket)) continue;
         const quotaBytes = Number(p.quota_mb) * 1024 * 1024;
 
-        const listRecursive = async (prefix = "", depth = 0): Promise<any[]> => {
-          if (depth > 4) return [];
+        const listRecursive = async (prefix = "", visited = new Set<string>()): Promise<any[]> => {
+          if (visited.has(prefix)) return [];
+          visited.add(prefix);
           const out: any[] = [];
-          const { data = [], error } = await supabaseAdmin.storage.from(bucket).list(prefix, { limit: 1000 });
-          if (error || (data?.length ?? 0) >= 1000) throw new Error("Incomplete listing; no files removed");
-          for (const o of data || []) {
-            if (o.id) out.push({ ...o, path: prefix ? `${prefix}/${o.name}` : o.name });
-            else if (o.name) out.push(...(await listRecursive(prefix ? `${prefix}/${o.name}` : o.name, depth + 1)));
+          for (let offset = 0; ; offset += 1000) {
+            const { data, error } = await supabaseAdmin.storage.from(bucket).list(prefix, { limit: 1000, offset });
+            if (error || !data) throw new Error(`Incomplete listing for ${bucket}/${prefix}; no files removed`);
+            for (const o of data) {
+              if (o.id) out.push({ ...o, path: prefix ? `${prefix}/${o.name}` : o.name });
+              else if (o.name) out.push(...(await listRecursive(prefix ? `${prefix}/${o.name}` : o.name, visited)));
+            }
+            if (data.length < 1000) break;
           }
           return out;
         };
@@ -698,22 +722,29 @@ Deno.serve(async (req) => {
     if (action === "mirror") {
       const maxFiles = Math.min(Number(params.max_files) || 40, 200);
       const skipBuckets = new Set<string>(params.skip_buckets || []);
-      const { data: buckets = [] } = await supabaseAdmin.storage.listBuckets();
-      const { data: done = [], error: doneErr } = await supabaseAdmin.from("cold_storage_registry").select("bucket_name,file_path").limit(100000);
-      if (doneErr) throw new Error(`Registry read failed: ${doneErr.message}`);
+      const { data: buckets, error: bucketsErr } = await supabaseAdmin.storage.listBuckets();
+      if (bucketsErr || !buckets) throw new Error(`Listing buckets failed: ${bucketsErr?.message || "no data"}`);
+      const done = await inventoryRows((from, to) =>
+        supabaseAdmin
+          .from("cold_storage_registry")
+          .select("id,bucket_name,file_path")
+          .order("id", { ascending: true })
+          .range(from, to)
+      );
       const have = new Set((done || []).map((r: any) => `${r.bucket_name}/${r.file_path}`));
-      const listAll = async (bucket: string, prefix = "", depth = 0): Promise<any[]> => {
-        if (depth > 6) throw new Error(`Folder depth exceeded in ${bucket}`);
+      const listAll = async (bucket: string, prefix = "", visited = new Set<string>()): Promise<any[]> => {
+        if (visited.has(prefix)) return [];
+        visited.add(prefix);
         const out: any[] = [];
         for (let offset = 0; ; offset += 1000) {
-          const { data = [], error } = await supabaseAdmin.storage.from(bucket).list(prefix, { limit: 1000, offset });
-          if (error) throw new Error(`Listing ${bucket}/${prefix} failed: ${error.message}`);
-          for (const o of data || []) {
+          const { data, error } = await supabaseAdmin.storage.from(bucket).list(prefix, { limit: 1000, offset });
+          if (error || !data) throw new Error(`Listing ${bucket}/${prefix} failed: ${error?.message || "no data"}`);
+          for (const o of data) {
             const path = prefix ? `${prefix}/${o.name}` : o.name;
             if (o.id) out.push({ ...o, path });
-            else if (o.name) out.push(...(await listAll(bucket, path, depth + 1)));
+            else if (o.name) out.push(...(await listAll(bucket, path, visited)));
           }
-          if ((data?.length ?? 0) < 1000) break;
+          if (data.length < 1000) break;
         }
         return out;
       };
@@ -763,13 +794,15 @@ Deno.serve(async (req) => {
       const maxFiles: number = params.max_files || 50;
 
       // ย้ายได้เฉพาะบัคเก็ตที่มีนโยบายเปิดใช้งานเท่านั้น
-      const { data: policies = [] } = await supabaseAdmin
+      const { data: policies, error: polErr } = await supabaseAdmin
         .from("storage_tier_policies")
         .select("*")
         .eq("enabled", true);
+      if (polErr) throw new Error(`Failed reading storage policies: ${polErr.message}`);
       const policyMap = new Map<string, any>((policies || []).map((p: any) => [p.bucket, p]));
 
-      const { data: buckets = [] } = await supabaseAdmin.storage.listBuckets();
+      const { data: buckets, error: bucketsErr } = await supabaseAdmin.storage.listBuckets();
+      if (bucketsErr || !buckets) throw new Error(`Listing buckets failed: ${bucketsErr?.message || "no data"}`);
       const activeBuckets = (buckets || []).filter(
         (b) =>
           policyMap.has(b.name) &&
@@ -789,14 +822,18 @@ Deno.serve(async (req) => {
         const cutoff = Date.now() - olderThanDays * 86400000;
 
         // ไล่ไฟล์แบบ recursive (รองรับไฟล์ที่อยู่ในโฟลเดอร์ย่อย)
-        const listRecursive = async (prefix = "", depth = 0): Promise<any[]> => {
-          if (depth > 4) return [];
+        const listRecursive = async (prefix = "", visited = new Set<string>()): Promise<any[]> => {
+          if (visited.has(prefix)) return [];
+          visited.add(prefix);
           const out: any[] = [];
-          const { data = [], error } = await supabaseAdmin.storage.from(b.name).list(prefix, { limit: 1000 });
-          if (error || (data?.length ?? 0) >= 1000) throw new Error("Incomplete listing; no files removed");
-          for (const o of data || []) {
-            if (o.id) out.push({ ...o, path: prefix ? `${prefix}/${o.name}` : o.name });
-            else if (o.name) out.push(...(await listRecursive(prefix ? `${prefix}/${o.name}` : o.name, depth + 1)));
+          for (let offset = 0; ; offset += 1000) {
+            const { data, error } = await supabaseAdmin.storage.from(b.name).list(prefix, { limit: 1000, offset });
+            if (error || !data) throw new Error(`Incomplete listing for ${b.name}/${prefix}; no files removed`);
+            for (const o of data) {
+              if (o.id) out.push({ ...o, path: prefix ? `${prefix}/${o.name}` : o.name });
+              else if (o.name) out.push(...(await listRecursive(prefix ? `${prefix}/${o.name}` : o.name, visited)));
+            }
+            if (data.length < 1000) break;
           }
           return out;
         };

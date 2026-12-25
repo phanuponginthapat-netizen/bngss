@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
-  const __caller = await authorizeCaller(req, corsHeaders, { roles: [] });
+  const __caller = await authorizeCaller(req, corsHeaders, { roles: [], allowObserver: true });
   if (__caller instanceof Response) return __caller;
 
   try {

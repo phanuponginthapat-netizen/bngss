@@ -32,7 +32,7 @@ const AttendancePage = () => {
   const { currentAcademicYear, currentSemester, academicYearOptions } = useAcademicYear();
   const { isAdmin, isDirector, isTeacher, isParent, isStudent, userId } = useUserRole();
   const isFamily = isParent || isStudent;
-  const { childIds, children, error: childrenError, isLoading: childrenLoading } = useParentChildren();
+  const { childIds, children, error: childrenError, isLoading: childrenLoading, refetch: refetchChildren } = useParentChildren();
   useEffect(() => {
     if (isParent && children[0]?.classroom_id && sd.classroomFilter === 'all') sd.setClassroomFilter(children[0].classroom_id);
   }, [isParent, children, sd.classroomFilter]);
@@ -57,7 +57,7 @@ const AttendancePage = () => {
     }
   }, [academicYear, currentAcademicYear, currentSemester]);
 
-  const { data: selfStudent } = useQuery({
+  const { data: selfStudent, error: selfStudentError, refetch: refetchSelfStudent } = useQuery({
     queryKey: ["attendance-self-student", userId],
     enabled: isStudent && !!userId,
     queryFn: async () => {
@@ -117,7 +117,14 @@ const AttendancePage = () => {
 
   return (
     <div className="space-y-6">
-      {(recordsError || childrenError) && <div role="alert" className="text-destructive">อ่านข้อมูลการเข้าเรียนไม่สำเร็จ <Button variant="outline" onClick={() => void refetch()}>ลองใหม่</Button></div>}
+      {(recordsError || childrenError || selfStudentError) && (
+        <div role="alert" className="text-destructive flex items-center gap-2">
+          <span>อ่านข้อมูลการเข้าเรียนไม่สำเร็จ</span>
+          <Button variant="outline" size="sm" onClick={() => { if (isParent) void refetchChildren(); if (isStudent) void refetchSelfStudent(); void refetch(); }}>
+            ลองใหม่
+          </Button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground">

@@ -7,7 +7,6 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
 import { recordInvocationMeter } from "../_shared/driveFileStore.ts";
 
-const DEFAULT_LEGACY_API = "https://dlkyxvhnnffblerwedjz.supabase.co/functions/v1/kiosk-api/receipt-state";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -39,10 +38,14 @@ Deno.serve(async (req) => {
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceKey) return json({ error: "missing backend env" }, 500);
 
+  const legacyUrl = (Deno.env.get("LEGACY_KIOSK_API_URL") || "").trim();
+  if (!legacyUrl) {
+    return json({ ok: true, skipped: true, reason: "not_configured" });
+  }
+
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
   await recordInvocationMeter(admin, 1);
 
-  const legacyUrl = (Deno.env.get("LEGACY_KIOSK_API_URL") || DEFAULT_LEGACY_API).trim();
   const { data: devices, error: devErr } = await admin
     .from("kiosk_devices")
     .select("device_id, device_key")
@@ -76,23 +79,21 @@ Deno.serve(async (req) => {
         }
         // Auth failure means this key is no longer accepted; try the next device key.
         if (res.status === 401 || res.status === 403) continue;
-        // 404/410/5xx means the legacy backend is retired or temporarily down — stop quietly.
-        return json({ ok: true, skipped: true, reason: "legacy_unavailable", status: res.status });
+        return json({ ok: false, reason: "legacy_unavailable", status: res.status }, 502);
       } finally {
         clearTimeout(timer);
       }
     } catch (err) {
       return json({
-        ok: true,
-        skipped: true,
+        ok: false,
         reason: "legacy_unreachable",
         detail: String((err as Error)?.name || "fetch_error"),
-      });
+      }, 502);
     }
   }
 
   if (!payload || typeof payload !== "object") {
-    return json({ ok: true, skipped: true, reason: "legacy_auth_rejected", status: lastStatus });
+    return json({ ok: false, reason: "legacy_auth_rejected", status: lastStatus }, 502);
   }
 
   const scanDate = typeof payload.scan_date === "string" && DATE_RE.test(payload.scan_date)

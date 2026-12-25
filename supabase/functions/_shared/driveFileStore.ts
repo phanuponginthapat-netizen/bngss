@@ -2,6 +2,8 @@
 // Uses cold_storage_registry as the canonical index mapping (bucket_name, file_path) -> drive_file_id.
 
 import { deleteFile, driveFetch, ensureFolderPath, uploadFile } from "./googleDrive.ts";
+import { getSecret } from "./getSecret.ts";
+import { secretKeys } from "./secretKeys.ts";
 
 export const PUBLIC_DRIVE_BUCKETS = new Set([
   "certificate-assets",
@@ -88,7 +90,6 @@ export const ALLOWED_UPLOAD_MIME = new Set([
   "image/png",
   "image/gif",
   "image/webp",
-  "image/svg+xml",
   "image/avif",
   "application/pdf",
   "text/plain",
@@ -164,6 +165,10 @@ export function canReadDriveObject(bucket: string, path: string, userId: string 
   if (roles.includes("teacher")) return true;
   if (isOwnedByUser(path, userId)) return true;
   if (STAFF_ONLY_READ_BUCKETS.has(bucket)) return false;
+  if (bucket === "homework-files") {
+    const first = path.split("/")[0];
+    return ["assignments", "worksheets", "materials", "templates"].includes(first);
+  }
   // Shared non-sensitive school viewing buckets for signed-in students/parents/alumni
   return new Set([
     "ar-media",
@@ -175,7 +180,6 @@ export function canReadDriveObject(bucket: string, path: string, userId: string 
     "worksheet-files",
     "hub-projects",
     "documents",
-    "homework-files",
     "app-downloads",
   ]).has(bucket);
 }
@@ -442,11 +446,7 @@ export async function signDriveObjectUrl(
     return buildPublicDriveUrl(row.drive_file_id, row.mime_type);
   }
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
-  let secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  try {
-    const { data: secRow } = await admin.from("app_secrets").select("value").eq("key", "CRON_SECRET").maybeSingle();
-    if (secRow?.value) secret = String(secRow.value).trim();
-  } catch { /* fallback to service key */ }
+  const secret = (await getSecret(secretKeys.cron).catch(() => null)) || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const exp = Math.floor(Date.now() / 1000) + Math.min(Math.max(expiresInSeconds, 60), 86400);
   const sig = await signDriveFetchToken(secret, normBucket, normPath, exp);
   return `${supabaseUrl}/functions/v1/storage-tier?action=fetch&bucket=${encodeURIComponent(normBucket)}&path=${encodeURIComponent(normPath)}&exp=${exp}&sig=${encodeURIComponent(sig)}`;

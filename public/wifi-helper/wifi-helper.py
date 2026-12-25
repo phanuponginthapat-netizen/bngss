@@ -21,7 +21,6 @@ import json
 import struct
 import subprocess
 import sys
-import os
 
 VERSION = "1.0.0"
 
@@ -56,6 +55,24 @@ def run(args, timeout=25):
         return 127, "", str(e)
 
 
+def _split_nmcli(line):
+    r"""Split an nmcli -t line on unescaped ':' and unescape '\:' / '\\'."""
+    fields, buf, esc = [], "", False
+    for ch in line:
+        if esc:
+            buf += ch
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            fields.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    fields.append(buf)
+    return fields
+
+
 def nmcli_list():
     # -t terse, escape colons with \: (nmcli does that automatically)
     code, out, err = run(
@@ -65,21 +82,7 @@ def nmcli_list():
         return {"ok": False, "error": err or "nmcli failed"}
     seen = {}
     for line in out.splitlines():
-        # Fields separated by ':' but SSID may contain '\:'
-        # Simple state machine parse:
-        fields, buf, esc = [], "", False
-        for ch in line:
-            if esc:
-                buf += ch
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == ":":
-                fields.append(buf)
-                buf = ""
-            else:
-                buf += ch
-        fields.append(buf)
+        fields = _split_nmcli(line)
         if len(fields) < 4:
             continue
         in_use, ssid, signal, sec = fields[0], fields[1], fields[2], fields[3]
@@ -109,7 +112,7 @@ def nmcli_scan():
 def nmcli_connect(ssid, password):
     if not ssid:
         return {"ok": False, "error": "missing ssid"}
-    args = ["nmcli", "device", "wifi", "connect", ssid, "name", ssid, "private", "yes"]
+    args = ["nmcli", "device", "wifi", "connect", "--", ssid, "name", ssid, "private", "yes"]
     if password:
         args += ["password", password]
     code, out, err = run(args, timeout=45)
@@ -117,7 +120,7 @@ def nmcli_connect(ssid, password):
         return {"ok": False, "error": err or out or "connect failed"}
     # ensure autoconnect=yes so it survives reboot
     code, out, err = run(
-        ["nmcli", "connection", "modify", ssid, "connection.autoconnect", "yes"],
+        ["nmcli", "connection", "modify", "--", ssid, "connection.autoconnect", "yes"],
         timeout=10,
     )
     return {"ok": code == 0, "error": err or out if code else None}
@@ -128,7 +131,7 @@ def nmcli_disconnect():
     if code != 0:
         return {"ok": False, "error": err or "nmcli device failed"}
     for line in out.splitlines():
-        parts = line.split(":")
+        parts = _split_nmcli(line)
         if len(parts) >= 2 and parts[1] == "wifi":
             result, _, error = run(["nmcli", "device", "disconnect", parts[0]], timeout=15)
             if result != 0:
@@ -160,7 +163,7 @@ def nmcli_saved():
         return {"ok": False, "error": err or "nmcli failed"}
     saved = []
     for line in out.splitlines():
-        parts = line.split(":")
+        parts = _split_nmcli(line)
         if len(parts) >= 3 and "wireless" in parts[1]:
             saved.append(
                 {"name": parts[0], "autoconnect": parts[2].lower() == "yes"}
@@ -185,8 +188,9 @@ def nmcli_status():
         return {"ok": False, "error": err2 or "status failed"}
     if code2 == 0:
         for line in out2.splitlines():
-            if line.startswith("yes:"):
-                active_ssid = line.split(":", 1)[1]
+            fields = _split_nmcli(line)
+            if len(fields) >= 2 and fields[0] == "yes":
+                active_ssid = fields[1]
                 break
     return {
         "ok": True,

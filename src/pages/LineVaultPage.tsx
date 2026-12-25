@@ -520,14 +520,13 @@ export default function LineVaultPage() {
       const text = `${item.title}\n\n${item.note_text || ""}\n\n— ${format(new Date(item.created_at), "d MMM yyyy HH:mm", { locale: th })}`;
       return { blob: new Blob([text], { type: "text/plain;charset=utf-8" }), filename: `${item.title.replace(/[\\/:*?"<>|]/g, "_") || "note"}.txt` };
     }
-    const { data } = await supabase.functions.invoke("line-vault-download", { body: { item_id: item.id, expires_in: 600 } });
-    if (!data?.url) return null;
-    try {
-      const res = await fetch(data.url);
-      if (!res.ok) return null;
-      const blob = await res.blob();
-      return { blob, filename: data.filename || item.original_filename || item.title || item.id };
-    } catch { return null; }
+    const { data, error } = await supabase.functions.invoke("line-vault-download", { body: { item_id: item.id, expires_in: 600 } });
+    if (error) throw error;
+    if (!data?.url) throw new Error(`ไม่สามารถสร้างลิงก์ดาวน์โหลดสำหรับ "${item.original_filename || item.title || item.id}"`);
+    const res = await fetch(data.url);
+    if (!res.ok) throw new Error(`ดาวน์โหลด "${item.original_filename || item.title || item.id}" ไม่สำเร็จ (HTTP ${res.status})`);
+    const blob = await res.blob();
+    return { blob, filename: data.filename || item.original_filename || item.title || item.id };
   }
   const legacyDriveOnly = useMemo(
     () => items.filter(i => i.kind !== "note" && !i.storage_path && i.drive_file_id).length,

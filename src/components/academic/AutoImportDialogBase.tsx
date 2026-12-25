@@ -200,11 +200,15 @@ export function AutoImportDialogBase<T>({
         }).select("*").single();
         if (insErr) throw insErr;
 
-        // อัปโหลดทับ: ลบไฟล์เดิมหลังบันทึกไฟล์ใหม่สำเร็จ แล้วดึงคะแนนจากไฟล์ใหม่ทับทันที
+        // อัปโหลดทับ: ลบรายการเดิมใน DB ก่อน แล้วค่อยลบไฟล์เดิมใน Storage
         if (dupe && it.confirmedDuplicate) {
-          if ((dupe as any).file_path) await supabase.storage.from(bucket).remove([(dupe as any).file_path]);
           const { error: delErr } = await (supabase.from(tableName) as any).delete().eq("id", (dupe as any).id);
-          if (delErr) console.warn("[import] remove old file row failed", delErr);
+          if (delErr) {
+            console.warn("[import] remove old file row failed", delErr);
+          } else if ((dupe as any).file_path) {
+            const { error: rmErr } = await supabase.storage.from(bucket).remove([(dupe as any).file_path]);
+            if (rmErr) console.warn("[import] remove old storage file failed", rmErr);
+          }
           const kind = tableName === "pp6_files" ? "pp6" : "pp5";
           try {
             await applyPpFileToSystem(inserted, kind);

@@ -66,7 +66,7 @@ export function routeForNotification(
     case "score":
     case "student_score":
     case "student_scores":
-      return withHighlight("/dashboard/student/attendance");
+      return withHighlight("/dashboard/student/grades");
     case "homework":
     case "homework_submitted":
     case "homework_graded":

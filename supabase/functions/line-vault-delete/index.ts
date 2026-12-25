@@ -27,7 +27,8 @@ serve(async (req) => {
     const uid = userRes?.user?.id;
     if (!uid) throw new Error("unauthorized");
 
-    const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    const { data: roles, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    if (roleErr) throw roleErr;
     const roleList = (roles || []).map((r: any) => r.role);
     const isAdmin = !roleList.includes("observer") && roleList.some((r: string) => r === "admin" || r === "director");
     if (!isAdmin) {
@@ -42,35 +43,59 @@ serve(async (req) => {
       : body?.item_id ? [String(body.item_id)] : [];
     if (!ids.length) throw new Error("item_id or item_ids required");
 
-    const { data: rows } = await admin
+    const { data: rows, error: selErr } = await admin
       .from("line_vault_items")
       .select("id, storage_path, drive_file_id")
       .in("id", ids);
-    if (!rows || !rows.length) throw new Error("not found");
+    if (selErr) throw selErr;
+    if (!rows || !rows.length) {
+      return new Response(JSON.stringify({ error: "not found" }), {
+        status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
+    const deletedIds: string[] = [];
+    const failed: Array<{ id: string; error: string }> = [];
     for (const item of rows) {
-      if (item.drive_file_id) {
-        try { await deleteFile(item.drive_file_id); } catch (e) { console.error("[drive delete]", e); }
-      }
-      if (item.storage_path) {
-        try { await admin.storage.from("line-vault").remove([item.storage_path]); } catch (e) { console.error("[bucket delete]", e); }
-        try {
-          await admin.from("cold_storage_registry").delete()
+      try {
+        if (item.drive_file_id) {
+          try {
+            await deleteFile(item.drive_file_id);
+          } catch (e: any) {
+            if (!/404|not\s*found/i.test(String(e?.message || e))) throw e;
+          }
+        }
+        if (item.storage_path) {
+          const { error: rmErr } = await admin.storage.from("line-vault").remove([item.storage_path]);
+          if (rmErr && !/not\s*found/i.test(rmErr.message)) throw rmErr;
+          const { error: regErr } = await admin.from("cold_storage_registry").delete()
             .eq("bucket_name", "line-vault").eq("file_path", item.storage_path);
-        } catch (e) { console.error("[registry delete]", e); }
-      }
-      if (item.drive_file_id) {
-        try {
-          await admin.from("cold_storage_registry").delete()
+          if (regErr) throw regErr;
+        }
+        if (item.drive_file_id) {
+          const { error: regIdErr } = await admin.from("cold_storage_registry").delete()
             .eq("drive_file_id", item.drive_file_id);
-        } catch (e) { console.error("[registry delete by id]", e); }
+          if (regIdErr) throw regIdErr;
+        }
+        deletedIds.push(item.id);
+      } catch (e: any) {
+        console.error("[line-vault-delete item]", item.id, e);
+        failed.push({ id: item.id, error: String(e?.message || e) });
       }
     }
 
-    const { error } = await admin.from("line_vault_items").delete().in("id", rows.map(r => r.id));
-    if (error) throw error;
+    if (deletedIds.length > 0) {
+      const { error } = await admin.from("line_vault_items").delete().in("id", deletedIds);
+      if (error) throw error;
+    }
 
-    return new Response(JSON.stringify({ ok: true, deleted: rows.length }), {
+    if (failed.length > 0) {
+      return new Response(JSON.stringify({ ok: false, deleted: deletedIds.length, failed }), {
+        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true, deleted: deletedIds.length }), {
       status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e: any) {

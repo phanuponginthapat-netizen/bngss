@@ -74,6 +74,9 @@ serve(async (req) => {
         url = info?.webContentLink || info?.webViewLink || url;
       } catch (driveErr) {
         console.error("[line-vault-download drive]", (driveErr as any)?.message || driveErr);
+        return new Response(JSON.stringify({
+          error: "ไม่สามารถดึงลิงก์จาก Google Drive ได้ กรุณาลองใหม่",
+        }), { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
       if (url) {
         return new Response(JSON.stringify({
@@ -85,7 +88,7 @@ serve(async (req) => {
           title: item.title,
         }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
-       throw new Error("ไม่พบลิงก์ใน Google Drive (ยังไม่ได้เชื่อมบัญชี Google Drive ของระบบ)");
+      throw new Error("ไม่พบลิงก์ใน Google Drive (ยังไม่ได้เชื่อมบัญชี Google Drive ของระบบ)");
     }
 
 

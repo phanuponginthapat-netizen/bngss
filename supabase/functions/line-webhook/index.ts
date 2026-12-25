@@ -672,7 +672,7 @@ async function handleTeacherPeriods(sb: any, token: string, rt: string, lineUser
   if (!user || user.type !== "teacher") return replyText(token, rt, `❌ คำสั่งนี้สำหรับครู`, qrDefault);
   const teacherName = `${user.prefix || ""}${user.first_name} ${user.last_name}`.trim();
   const personnelId = (user as any).personnel_id;
-  const dow = new Date().getDay();
+  const dow = new Date(`${bkkDateISO(new Date())}T12:00:00+07:00`).getUTCDay();
 
   let q = sb.from("schedules")
     .select("period, start_time, end_time, classroom_id, subject_id, classrooms(name), subjects(name_th, name_en)")
@@ -979,8 +979,8 @@ async function handleTodaySummaryForTeacher(sb: any, token: string, rt: string, 
   const user = await findLinkedUser(sb, lineUserId);
   if (!user || user.type !== "teacher") return replyText(token, rt, `❌ คำสั่งนี้สำหรับครู`, qrDefault);
   const today = new Date();
-  const day = today.getDay();
   const isoDate = bkkDateISO(today);
+  const day = new Date(`${isoDate}T12:00:00+07:00`).getUTCDay();
   const personnelId = (user as any).personnel_id;
   const teacherName = `${user.prefix || ""}${user.first_name} ${user.last_name}`.trim();
 
@@ -1112,7 +1112,7 @@ async function handleAdminUserStats(sb: any, token: string, rt: string, lineUser
 async function handleScheduleCommand(sb: any, token: string, rt: string, lineUserId: string) {
   const user = await findLinkedUser(sb, lineUserId);
   const today = new Date();
-  const day = today.getDay();
+  const day = new Date(`${bkkDateISO(today)}T12:00:00+07:00`).getUTCDay();
   const days = ["อาทิตย์","จันทร์","อังคาร","พุธ","พฤหัสบดี","ศุกร์","เสาร์"];
 
   let q = sb.from("schedules").select("period, start_time, end_time, teacher_name, subjects(name_th, name_en), classrooms(name)").eq("day_of_week", day).order("period").limit(15);
@@ -1277,7 +1277,7 @@ async function handleSmartQuery(sb: any, token: string, rt: string, lineUserId: 
       if(scanError){await replyText(token,rt,"อ่านบันทึกเวลาเข้า-ออกไม่สำเร็จ กรุณาลองใหม่",qrParent);return true;}
       if (!scans?.length) { await replyText(token, rt, `📋 ไม่มีบันทึกเวลาเข้า-ออก ${label}`, qrParent); return true; }
       const items = scans.map((s: any) => {
-        const tm = new Date(s.scan_time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
+        const tm = new Date(s.scan_time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23", timeZone: "Asia/Bangkok" });
         return `${s.scan_date} ${tm} ${s.scan_type === "exit" ? "🔴ออก" : "🟢เข้า"}`;
       });
       await replyFlex(token, rt, "เวลาเข้า-ออก", buildListCard(`⏰ เวลาเข้า-ออก ${label}`, items, "#0984E3"), qrParent);

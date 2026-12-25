@@ -20,6 +20,7 @@ import { fanout } from '../_shared/fanout.ts';
 import { claimKioskNotification, releaseKioskNotification } from '../_shared/kioskNotificationCooldown.ts';
 import { readDigestRows } from '../_shared/attendanceDigest.ts';
 import { aggregatePublicClasses, type SchoolAttendanceRow, type SchoolScanRow } from '../_shared/publicAttendance.ts';
+import { getPublicOrigin } from "../_shared/appConfig.ts";
 
 const cors = { ...corsHeaders, "Access-Control-Allow-Headers": `${corsHeaders["Access-Control-Allow-Headers"] ?? "authorization, x-client-info, apikey, content-type"}, x-device-key` };
 
@@ -75,11 +76,12 @@ type Device = { id: string; device_id: string; name: string; default_direction: 
 async function authDevice(req: Request, db: ReturnType<typeof admin>): Promise<Device | null> {
   const key = req.headers.get("x-device-key")?.trim();
   if (!key) return null;
-  const { data } = await db
+  const { data, error } = await db
     .from("kiosk_devices")
     .select("id, device_id, name, default_direction, is_active, meta")
     .eq("device_key", key)
     .maybeSingle();
+  if (error) throw error;
   if (!data || (data as any).is_active === false) return null;
   return {
     id: (data as any).id,
@@ -183,7 +185,9 @@ async function resolveStaffCard(db: ReturnType<typeof admin>, raw: string): Prom
   if (userId) {
     const { data: roles, error: roleError } = await db.from("user_roles").select("role").eq("user_id", userId);
     if (roleError) throw roleError;
-    const found = (roles ?? []).map((r: any) => r.role).find((r: string) => STAFF_ROLES.includes(r));
+    const roleNames = (roles ?? []).map((r: any) => String(r.role));
+    if (roleNames.includes("observer")) return null;
+    const found = roleNames.find((r: string) => STAFF_ROLES.includes(r));
     if (found) role = found;
     else if (!person) return null;
   }
@@ -209,6 +213,25 @@ Deno.serve(async (req) => {
       if (!staffCardRateOk(`pub:${ip}`)) return json({ error: "rate_limited" }, 429);
       const raw = typeof pub?.qr === "string" ? pub.qr.trim() : "";
       if (!raw || raw.length > 500) return json({ error: "invalid card" }, 400);
+      if (route === "register-device-card") {
+        // Reject short guessable employee_code for minting permanent device_key unless caller has admin/director JWT.
+        const hasUuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(raw);
+        if (!hasUuid) {
+          const authBearer = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? "";
+          let jwtAdmin = false;
+          if (authBearer) {
+            const { data: uData } = await db.auth.getUser(authBearer);
+            if (uData?.user) {
+              const { data: rRows } = await db.from("user_roles").select("role").eq("user_id", uData.user.id);
+              const rList = (rRows ?? []).map((r: any) => String(r.role));
+              jwtAdmin = !rList.includes("observer") && rList.some((r: string) => r === "admin" || r === "director");
+            }
+          }
+          if (!jwtAdmin) {
+            return json({ ok: false, error: "ลงทะเบียนเครื่องต้องใช้บัตรที่มีรหัส UUID หรือเข้าสู่ระบบผู้ดูแลระบบ" }, 403);
+          }
+        }
+      }
       const staff = await resolveStaffCard(db, raw);
       if (route === "staff-card-check") {
         // Confirms only that a card belongs to active staff — the exit guard on
@@ -235,7 +258,13 @@ Deno.serve(async (req) => {
       return json({ ok: true, device_key: deviceKey, device_id: dev.device_id });
     }
 
-    const device = await authDevice(req, db);
+    let device: Device | null = null;
+    try {
+      device = await authDevice(req, db);
+    } catch (authErr) {
+      console.error("[kiosk-api] authDevice db error", authErr);
+      return json({ error: "auth_unavailable" }, 503);
+    }
     if (!device) {
       await noteUnknownKey(req, db, route);
       return json({ error: "invalid device key" }, 401);
@@ -339,6 +368,7 @@ Deno.serve(async (req) => {
       const kioskText = Object.fromEntries(
         Object.entries(settings).filter(([k, v]) => /^(kiosk_|news_|theme_)/.test(k) && (typeof v === "string" || typeof v === "boolean")),
       );
+      const publicOrigin = await getPublicOrigin().catch(() => "https://bngss.online");
       return json({
         ...kioskText,
         school_name: m.school_name || sc.school_name || "",
@@ -348,7 +378,7 @@ Deno.serve(async (req) => {
         logo_url: m.school_logo_512 || m.school_logo || sc.logo_url || "",
         theme_primary: (settings as any).theme_primary || m.theme_primary_color || m.primary_color || m.theme_color || undefined,
         theme_accent: (settings as any).theme_accent || m.theme_accent_color || undefined,
-        admin_url: "https://bngss.online/dashboard/admin/facegate",
+        admin_url: `${publicOrigin}/dashboard/admin/facegate`,
         server_time: new Date().toISOString(),
       });
     }
@@ -357,7 +387,7 @@ Deno.serve(async (req) => {
       const today = bkkDate();
       if (route === "today-stats") {
         const startUtc = new Date(`${today}T00:00:00+07:00`).toISOString();
-        const clock = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false });
+        const clock = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour12: false, hourCycle: "h23" });
         const [staffRows, totalStudents, totalStaff, rosterRows, attendanceRows, scanRows] = await Promise.all([
           readDigestRows<{person_id:string|null}>((a,b)=>db.from("kiosk_agent_alerts").select("person_id").eq("kind","staff_pass").gte("created_at",startUtc).lt("created_at",new Date(Date.parse(startUtc)+86400000).toISOString()).order("id").range(a,b)),
           db.from("students").select("id",{count:"exact",head:true}).eq("status","active"),
@@ -376,11 +406,12 @@ Deno.serve(async (req) => {
             leave: d?.leave ?? 0, absent: d?.absent ?? 0, unrecorded: d?.unrecorded ?? 0, evidence: d?.evidence ?? false };
         });
         const absentStudents = classes.some(c => c.evidence) ? classes.reduce((sum, c) => sum + c.absent, 0) : null;
+        const publicOrigin = await getPublicOrigin().catch(() => "https://bngss.online");
         return json({ ...facegateSaver(settings), ...scanLiveCounts(classes,staffRows),
           total_students:totalStudents.count,total_staff:totalStaff.count,absent_students:absentStudents,absent_staff:null,
           classes,
           server_time: new Date().toISOString(), visitor_register_enabled: (settings as any).visitor_register_enabled===true,
-          visitor_url:'https://bngss.online/visit' });
+          visitor_url: `${publicOrigin}/visit` });
       }
       const { data: logs, error: logsError } = await db.from("face_scan_logs")
         .select("id, student_id, scan_time, scan_type, captured_face_url, device_label, students(prefix, first_name, last_name, student_code, photo_url, classrooms!students_classroom_id_fkey(name))")
@@ -662,7 +693,8 @@ Deno.serve(async (req) => {
               next_delay_seconds: delay,
             });
           }
-          return json({ error: "insert_failed", details: error.message }, 500);
+          console.error("[kiosk-api] attendance insert failed", error.message);
+          return json({ error: "insert_failed" }, 500);
         }
       }
 
@@ -782,8 +814,14 @@ Deno.serve(async (req) => {
       const cmd = (data as any[])?.[0];
       const plan = kind === "power" ? facegatePowerPlan(settings, (() => { const t = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":"); return Number(t[0]) * 60 + Number(t[1]); })()) : {};
       if (!cmd) return json({ command: null, ...plan });
-      const {error:consumeError}=await db.from("kiosk_commands").update({ consumed_at: new Date().toISOString() }).eq("id", cmd.id);
-      if(consumeError)throw consumeError;
+      const { data: consumed, error: consumeError } = await db
+        .from("kiosk_commands")
+        .update({ consumed_at: new Date().toISOString() })
+        .eq("id", cmd.id)
+        .is("consumed_at", null)
+        .select("id");
+      if (consumeError) throw consumeError;
+      if (!consumed?.length) return json({ command: null, ...plan });
       return json({ ...plan, command_id:cmd.id, command: cmd.action, action: cmd.action, ...(cmd.payload ?? {}) });
     }
 
@@ -802,6 +840,6 @@ Deno.serve(async (req) => {
     return json({ error: "unknown route", route }, 404);
   } catch (e) {
     console.error("[kiosk-api]", route, e);
-    return json({ error: "server_error", details: String((e as Error)?.message ?? e) }, 500);
+    return json({ error: "server_error" }, 500);
   }
 });

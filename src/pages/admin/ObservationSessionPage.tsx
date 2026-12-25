@@ -18,6 +18,7 @@ import { Progress } from "@/components/ui/progress";
 import { ClipboardCheck, FileText, Plus, Eye, Printer, CheckCircle2, Clock, AlertCircle, Calendar, User, School, BookOpen, Star } from "lucide-react";
 import { toast } from "sonner";
 import { fetchAllRows } from "@/lib/fetchAllRows";
+import { todayBangkok } from "@/lib/dateBE";
 
 
 interface Personnel { id: string; first_name: string; last_name: string; prefix: string | null; position: string; department: string; subject_group: string | null; }
@@ -128,7 +129,7 @@ export default function ObservationSessionPage() {
   const [formTeacherId, setFormTeacherId] = useState("");
   const [formClassroom, setFormClassroom] = useState("");
   const [formSubject, setFormSubject] = useState("");
-  const [formDate, setFormDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [formDate, setFormDate] = useState(() => todayBangkok());
   const [formObserver, setFormObserver] = useState("");
   const [scores, setScores] = useState<Record<string, number>>(emptyScores);
   const [scoreComments, setScoreComments] = useState<Record<string, string>>(emptyComments);
@@ -215,7 +216,7 @@ export default function ObservationSessionPage() {
     },
   });
 
-  const resetForm = () => { setFormTeacherId(""); setFormClassroom(""); setFormSubject(""); setFormDate(new Date().toISOString().split("T")[0]); setFormObserver(""); };
+  const resetForm = () => { setFormTeacherId(""); setFormClassroom(""); setFormSubject(""); setFormDate(todayBangkok()); setFormObserver(""); };
   const resetScoring = () => { setScores(emptyScores()); setScoreComments(emptyComments()); setOverallComment(""); setStrengths(""); setSuggestions(""); };
 
   const openScoring = useCallback((session: ObservationSession) => {

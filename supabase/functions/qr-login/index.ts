@@ -69,22 +69,24 @@ Deno.serve(async (req) => {
     let foundButNoAccount = false;
     if (uuid) {
       // 1) ตรง auth_user_id ของนักเรียน
-      const { data: s } = await admin
+      const { data: s, error: sErr } = await admin
         .from("students")
         .select("auth_user_id, status")
         .eq("auth_user_id", uuid)
         .maybeSingle();
+      if (sErr) return respond({ error: "lookup_failed" }, 500);
       if (s?.auth_user_id) {
         if (s.status && s.status !== "active") return respond({ error: "inactive" }, 403);
         authUserId = s.auth_user_id;
       }
       // 2) บัตรบางใบพิมพ์ QR เป็น students.id (กรณีนักเรียนยังไม่มีบัญชีตอนพิมพ์)
       if (!authUserId) {
-        const { data: sById } = await admin
+        const { data: sById, error: sByIdErr } = await admin
           .from("students")
           .select("auth_user_id, status")
           .eq("id", uuid)
           .maybeSingle();
+        if (sByIdErr) return respond({ error: "lookup_failed" }, 500);
         if (sById) {
           if (sById.status && sById.status !== "active") return respond({ error: "inactive" }, 403);
           if (sById.auth_user_id) authUserId = sById.auth_user_id;
@@ -92,11 +94,12 @@ Deno.serve(async (req) => {
         }
       }
       if (!authUserId && !foundButNoAccount) {
-        const { data: p } = await admin
+        const { data: p, error: pErr } = await admin
           .from("personnel")
           .select("user_id, status")
           .eq("user_id", uuid)
           .maybeSingle();
+        if (pErr) return respond({ error: "lookup_failed" }, 500);
         if (p?.user_id) {
           if (p.status && p.status !== "active") return respond({ error: "inactive" }, 403);
           authUserId = p.user_id;
@@ -104,11 +107,12 @@ Deno.serve(async (req) => {
       }
       // 3) บัตรบุคลากรที่พิมพ์ QR เป็น personnel.id
       if (!authUserId && !foundButNoAccount) {
-        const { data: pById } = await admin
+        const { data: pById, error: pByIdErr } = await admin
           .from("personnel")
           .select("user_id, status")
           .eq("id", uuid)
           .maybeSingle();
+        if (pByIdErr) return respond({ error: "lookup_failed" }, 500);
         if (pById) {
           if (pById.status && pById.status !== "active") return respond({ error: "inactive" }, 403);
           if (pById.user_id) authUserId = pById.user_id;
@@ -117,11 +121,12 @@ Deno.serve(async (req) => {
       }
     }
     if (!authUserId && code) {
-      const { data: s } = await admin
+      const { data: s, error: sCodeErr } = await admin
         .from("students")
         .select("auth_user_id, status")
         .eq("student_code", code)
         .maybeSingle();
+      if (sCodeErr) return respond({ error: "lookup_failed" }, 500);
       if (s?.auth_user_id) {
         if (s.status && s.status !== "active") return respond({ error: "inactive" }, 403);
         authUserId = s.auth_user_id;
@@ -129,11 +134,12 @@ Deno.serve(async (req) => {
         foundButNoAccount = true;
       }
       if (!authUserId && !foundButNoAccount) {
-        const { data: p } = await admin
+        const { data: p, error: pCodeErr } = await admin
           .from("personnel")
           .select("user_id, status")
           .eq("employee_code", code)
           .maybeSingle();
+        if (pCodeErr) return respond({ error: "lookup_failed" }, 500);
         if (p?.user_id) {
           if (p.status && p.status !== "active") return respond({ error: "inactive" }, 403);
           authUserId = p.user_id;
@@ -145,13 +151,26 @@ Deno.serve(async (req) => {
     if (!authUserId && foundButNoAccount) return respond({ error: "no_account" }, 409);
     if (!authUserId) return respond({ error: "not_found" }, 404);
 
+    // Block privileged roles (admin/director) from passwordless QR login.
+    const { data: userRoles, error: roleErr } = await admin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", authUserId);
+    if (roleErr) return respond({ error: "role_lookup_failed" }, 500);
+    if ((userRoles ?? []).some((r: any) => r.role === "admin" || r.role === "director")) {
+      return respond({ error: "password_required" }, 403);
+    }
 
     // School decision: scanning the card QR signs in directly (young students, elderly parents).
-    // If a date of birth is supplied it must still match.
-    if (dob && typeof dob === "string") {
-      const { data: stuDob } = await admin.from("students").select("date_of_birth").eq("auth_user_id", authUserId).maybeSingle();
+    // If a date of birth is supplied it must be valid and must match.
+    if (dob !== undefined && dob !== null && dob !== "") {
+      if (typeof dob !== "string" || !normalizeDob(dob)) {
+        return respond({ error: "invalid_dob_format" }, 400);
+      }
+      const { data: stuDob, error: dobErr } = await admin.from("students").select("date_of_birth").eq("auth_user_id", authUserId).maybeSingle();
+      if (dobErr) return respond({ error: "lookup_failed" }, 500);
       const storedDob = stuDob?.date_of_birth ?? null;
-      if (storedDob && normalizeDob(dob) && !dobMatches(storedDob, dob)) return respond({ error: "dob_mismatch" }, 401);
+      if (storedDob && !dobMatches(storedDob, dob)) return respond({ error: "dob_mismatch" }, 401);
     }
 
     // ดึง email แล้วออก magic link → แลกเป็น session

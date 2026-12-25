@@ -126,7 +126,7 @@ export default function TestScoresPage() {
           });
 
       if (error) { toast.error(saveErrorMessage(error)); return; }
-      toast.success("บันทึกคะแนนเรียบร้อย — Hub กลางจะดึงผ่าน /test-scores");
+      toast.success("บันทึกคะแนนเรียบร้อย");
       setOpen(false);
       qc.invalidateQueries({ queryKey: ["school-test-scores", schoolId] });
     } finally {
@@ -221,7 +221,7 @@ export default function TestScoresPage() {
             <BarChart3 className="w-6 h-6 text-primary" /> คะแนนสอบมาตรฐาน (O-NET / NT / RT / PISA)
           </h1>
           <p className="text-sm text-muted-foreground">
-            กรอกคะแนนเฉลี่ยรายวิชา/ระดับชั้น — ส่งออกอัตโนมัติผ่าน District Feed API ให้ Hub กลาง / สพฐ.
+            กรอกคะแนนเฉลี่ยรายวิชา/ระดับชั้นสำหรับจัดเก็บและรายงานภายในโรงเรียน
           </p>
         </div>
         <div className="flex gap-2">
@@ -302,11 +302,12 @@ export default function TestScoresPage() {
 
       <Card className="border-primary/30">
         <CardHeader>
-          <CardTitle className="text-sm">📡 Endpoint สำหรับ Hub กลาง</CardTitle>
+          <CardTitle className="text-sm">📡 Endpoint สำหรับ Hub กลาง (ยกเลิกการใช้งาน)</CardTitle>
         </CardHeader>
-        <CardContent className="text-xs font-mono space-y-1">
-          <div><Badge>GET</Badge> /functions/v1/district-feed-api/test-scores?school_id=...&test_type=onet&academic_year=2567</div>
-          <div><Badge>GET</Badge> /functions/v1/district-feed-api/test-scores/summary?school_id=...</div>
+        <CardContent className="text-xs space-y-1">
+          <p className="text-muted-foreground">Edge Function <code>district-feed-api</code> ถูกนำออกแล้วในโหมด cloud-only (ยกเลิกโมดูล district hub)</p>
+          <div className="font-mono text-muted-foreground line-through"><Badge variant="secondary">GET</Badge> /functions/v1/district-feed-api/test-scores?school_id=...&test_type=onet&academic_year=2567</div>
+          <div className="font-mono text-muted-foreground line-through"><Badge variant="secondary">GET</Badge> /functions/v1/district-feed-api/test-scores/summary?school_id=...</div>
         </CardContent>
       </Card>
 

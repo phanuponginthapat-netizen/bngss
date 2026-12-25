@@ -6,6 +6,7 @@ import { makeAdmin } from "../_shared/supabaseAdmin.ts";
 import { pushMessage } from "../_shared/lineApi.ts";
 import { buildInfoCard, BRAND } from "../_shared/lineFlex.ts";
 import { requireCronOrAdmin } from "../_shared/requireCron.ts";
+import { timingSafeEqualStr } from "../_shared/callerAuth.ts";
 import { getSecret } from "../_shared/getSecret.ts";
 
 async function getVaultToken(sb: any): Promise<string | null> {
@@ -21,8 +22,8 @@ const CATEGORY_COLUMN: Record<string, string> = {
 function thDate(d?: string | null): string {
   if (!d) return "-";
   try {
-    const dt = new Date(d);
-    return dt.toLocaleDateString("th-TH-u-ca-buddhist", { day: "numeric", month: "short", year: "numeric" });
+    const dt = /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T12:00:00+07:00`) : new Date(d);
+    return dt.toLocaleDateString("th-TH-u-ca-buddhist", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric" });
   } catch { return d; }
 }
 
@@ -82,11 +83,9 @@ serve(async (req) => {
   const denied = await requireCronOrAdmin(req, corsHeaders);
   if (denied) return denied;
   try {
-    const cronSecret = Deno.env.get("CRON_SECRET") || "";
+    const cronSecret = (await getSecret("CRON_SECRET")) || "";
     const header = req.headers.get("x-cron-secret") || "";
-    // Allow either: valid cron secret OR authenticated user (relying on Supabase's JWT verify at gateway).
-    // Since verify_jwt=false, we only trust the header path for automated calls.
-    const isCron = cronSecret && header === cronSecret;
+    const isCron = Boolean(cronSecret && header && timingSafeEqualStr(header, cronSecret));
 
     const sb = makeAdmin();
     const body = await req.json().catch(() => ({}));
@@ -110,21 +109,30 @@ serve(async (req) => {
     // Pick groups
     let q = sb.from("line_vault_groups").select("id, line_group_id, group_name").eq(CATEGORY_COLUMN[category], true);
     if (group_id) q = q.eq("id", group_id);
-    const { data: groups } = await q;
+    const { data: groups, error: grpErr } = await q;
+    if (grpErr) throw grpErr;
 
     const results: any[] = [];
+    let failed = 0;
     for (const g of groups || []) {
       try {
         await pushMessage(token, g.line_group_id, [msg]);
+        const { error: updErr } = await sb.from("line_vault_groups").update({ last_notified_at: new Date().toISOString() }).eq("id", g.id);
+        if (updErr) {
+          failed++;
+          results.push({ id: g.id, ok: false, error: updErr.message });
+          continue;
+        }
         results.push({ id: g.id, ok: true });
-        await sb.from("line_vault_groups").update({ last_notified_at: new Date().toISOString() }).eq("id", g.id);
       } catch (e) {
+        failed++;
         console.error("push failed", g.group_name, e);
         results.push({ id: g.id, ok: false, error: String(e).slice(0, 200) });
       }
     }
 
-    return new Response(JSON.stringify({ ok: true, count: results.length, results, test: !!test, isCron }), {
+    return new Response(JSON.stringify({ ok: failed === 0, count: results.length, failed, results, test: !!test, isCron }), {
+      status: failed > 0 ? 502 : 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {

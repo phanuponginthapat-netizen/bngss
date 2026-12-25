@@ -96,7 +96,10 @@ export async function loadArcFace(onProgress?: (msg: string) => void): Promise<v
     session = s;
     onProgress?.("ArcFace พร้อมใช้งาน");
     return s;
-  })();
+  })().catch((err) => {
+    loadingPromise = null;
+    throw err;
+  });
   await loadingPromise;
 }
 

@@ -5,7 +5,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { authorizeCaller, ADMIN_ROLES } from "../_shared/callerAuth.ts";
 import { corsHeaders } from "../_shared/cors.ts";
-import { bkkDateISO } from "../_shared/thaiDate.ts";
+import { bkkDateISO, addDaysBkkISO } from "../_shared/thaiDate.ts";
 
 const DOW_TH = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
 
@@ -26,11 +26,8 @@ Deno.serve(async (req) => {
     if (body?.mode === "today") mode = "today";
   } catch { /* ignore */ }
 
-  const now = new Date();
-  const target = new Date(now);
-  if (mode === "tomorrow") target.setDate(target.getDate() + 1);
-  const iso = bkkDateISO(target);
-  const dow = target.getDay();
+  const iso = mode === "tomorrow" ? addDaysBkkISO(1) : bkkDateISO(new Date());
+  const dow = new Date(`${iso}T12:00:00+07:00`).getUTCDay();
 
   // fetch duty for target date OR matching day_of_week (weekly template)
   const { data: assigns, error } = await supabase
@@ -57,14 +54,14 @@ Deno.serve(async (req) => {
   const dateLabel = `${label} (${DOW_TH[dow]} ${iso})`;
 
   let notified = 0;
-  let emailed = 0;
+  let failed = 0;
 
   for (const [userId, info] of byUser) {
     const body = `ตารางเวร${dateLabel}:\n${info.items.join("\n")}`;
 
-    // 1) fan-out (in-app + push + LINE)
+    // fan-out (in-app + push + LINE)
     try {
-      await supabase.functions.invoke("notify-fanout", {
+      const res = await supabase.functions.invoke("notify-fanout", {
         body: {
           user_ids: [userId],
           title: `แจ้งเตือนครูเวร${label}`,
@@ -76,35 +73,20 @@ Deno.serve(async (req) => {
           channels: ["in_app", "push", "line"],
         },
       });
-      notified++;
-    } catch (e) {
-      console.error("fanout failed", userId, e);
-    }
-
-    // 2) email (best-effort, template optional)
-    if (info.email) {
-      try {
-        const res = await supabase.functions.invoke("send-transactional-email", {
-          body: {
-            templateName: "duty-schedule-notice",
-            recipientEmail: info.email,
-            idempotencyKey: `duty-${mode}-${iso}-${userId}`,
-            templateData: {
-              name: info.name,
-              dateLabel,
-              items: info.items,
-            },
-          },
-        });
-        if (!res.error) emailed++;
-      } catch (e) {
-        console.warn("email failed (template may not exist)", e);
+      if (res.error) {
+        failed++;
+        console.error("fanout failed", userId, res.error.message || res.error);
+      } else {
+        notified++;
       }
+    } catch (e) {
+      failed++;
+      console.error("fanout failed", userId, e);
     }
   }
 
   return new Response(
-    JSON.stringify({ ok: true, mode, date: iso, teachers: byUser.size, notified, emailed }),
-    { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    JSON.stringify({ ok: failed === 0, mode, date: iso, teachers: byUser.size, notified, failed }),
+    { status: failed > 0 ? 500 : 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
 });

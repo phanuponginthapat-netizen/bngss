@@ -7,15 +7,17 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { deleteFile, driveFetch } from "../_shared/googleDrive.ts";
 import { getSecret } from "../_shared/getSecret.ts";
+import { timingSafeEqualStr } from "../_shared/callerAuth.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const CRON_SECRET = (await getSecret("CRON_SECRET")) || "";
+  const CRON_SECRET = (await getSecret("CRON_SECRET").catch(() => null)) || "";
 
   // Allow: cron header, or admin JWT
-  const cronOk = Boolean(CRON_SECRET && req.headers.get("x-cron-secret") === CRON_SECRET);
+  const providedCron = req.headers.get("x-cron-secret") || "";
+  const cronOk = Boolean(CRON_SECRET && providedCron && timingSafeEqualStr(providedCron, CRON_SECRET));
   const admin = createClient(SUPABASE_URL, SERVICE);
   if (!cronOk) {
     const auth = req.headers.get("Authorization") || "";
@@ -28,7 +30,8 @@ Deno.serve(async (req) => {
     const { data: userRes } = await userClient.auth.getUser();
     const uid = userRes?.user?.id;
     if (!uid) return json({ error: "unauthorized" }, 401);
-    const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    const { data: roles, error: roleErr } = await admin.from("user_roles").select("role").eq("user_id", uid);
+    if (roleErr) return json({ error: "role_lookup_failed" }, 500);
     const roleList = (roles || []).map((r: any) => r.role);
     const isAdmin = !roleList.includes("observer") && roleList.some((r: string) => ["admin", "director"].includes(r));
     if (!isAdmin) return json({ error: "admin_required" }, 403);
@@ -43,9 +46,10 @@ Deno.serve(async (req) => {
   if (doScan) {
     try {
       // Collect all folder ids under Drive roots configured on groups + default "LineVault" tree
-      const { data: groups } = await admin
+      const { data: groups, error: grpErr } = await admin
         .from("line_vault_groups")
         .select("drive_folder_id, drive_root_folder_id");
+      if (grpErr) throw new Error(`line_vault_groups read failed: ${grpErr.message}`);
       const roots = new Set<string>();
       for (const g of (groups || [])) {
         if (g.drive_folder_id) roots.add(g.drive_folder_id);
@@ -70,10 +74,12 @@ Deno.serve(async (req) => {
           .from("line_vault_items")
           .select("drive_file_id")
           .not("drive_file_id", "is", null)
+          .order("id", { ascending: true })
           .range(from, from + pageSize - 1);
-        if (error) break;
-        for (const r of data || []) knownIds.add((r as any).drive_file_id);
-        if (!data || data.length < pageSize) break;
+        if (error) throw new Error(`line_vault_items pagination failed: ${error.message}`);
+        if (!data) throw new Error("line_vault_items pagination returned no data");
+        for (const r of data) knownIds.add((r as any).drive_file_id);
+        if (data.length < pageSize) break;
         from += pageSize;
       }
 
@@ -89,7 +95,7 @@ Deno.serve(async (req) => {
           });
           if (pageToken) usp.set("pageToken", pageToken);
           const res = await driveFetch(`/drive/v3/files?${usp}`);
-          if (!res.ok) break;
+          if (!res.ok) throw new Error(`Drive list failed [${res.status}]`);
           const j = await res.json();
           for (const f of (j.files || [])) {
             if (f.mimeType === "application/vnd.google-apps.folder") {
@@ -97,13 +103,11 @@ Deno.serve(async (req) => {
             } else if (!knownIds.has(f.id)) {
               // Only orphan-queue files older than 10 minutes to avoid racing fresh uploads
               const age = Date.now() - Date.parse(f.createdTime || "");
-              if (age > 10 * 60_000) {
-
-                try {
-                  await admin.from("line_vault_drive_trash")
-                    .insert({ drive_file_id: f.id, status: "pending" });
-                  stats.scanned_orphans++;
-                } catch (_) { /* ignore */ }
+              if (Number.isFinite(age) && age > 10 * 60_000) {
+                const { error: insErr } = await admin.from("line_vault_drive_trash")
+                  .insert({ drive_file_id: f.id, status: "pending" });
+                if (!insErr) stats.scanned_orphans++;
+                else console.error("[scan insert]", insErr.message);
               }
             }
           }
@@ -112,28 +116,33 @@ Deno.serve(async (req) => {
         }
       }
       for (const root of roots) {
-        try { await walk(root); } catch (e) { console.error("[scan walk]", e); }
+        await walk(root);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error("[scan]", e);
+      return json({ ok: false, error: e?.message || "scan_failed", ...stats }, 500);
     }
   }
 
   // ---- Process pending trash queue ----
-  const { data: pending } = await admin
+  const { data: pending, error: pendingErr } = await admin
     .from("line_vault_drive_trash")
     .select("id, drive_file_id, attempts")
     .eq("status", "pending")
     .lt("attempts", 5)
     .order("created_at", { ascending: true })
     .limit(200);
+  if (pendingErr) {
+    return json({ ok: false, error: pendingErr.message, ...stats }, 500);
+  }
 
   for (const row of (pending || [])) {
     try {
       await deleteFile(row.drive_file_id);
-      await admin.from("line_vault_drive_trash")
+      const { error: uErr } = await admin.from("line_vault_drive_trash")
         .update({ status: "deleted", processed_at: new Date().toISOString() })
         .eq("id", row.id);
+      if (uErr) throw uErr;
       stats.processed++;
     } catch (e: any) {
       const msg = String(e?.message || e);
@@ -148,7 +157,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  return json({ ok: true, ...stats });
+  return json({ ok: stats.failed === 0, ...stats }, stats.failed > 0 ? 500 : 200);
 });
 
 function json(b: unknown, status = 200) {

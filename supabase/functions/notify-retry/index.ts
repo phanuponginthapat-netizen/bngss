@@ -19,13 +19,14 @@ Deno.serve(async (req) => {
 
   try {
     const since = new Date(Date.now() - 60 * 60_000).toISOString();
-    const { data: failed } = await admin
+    const { data: failed, error: failedErr } = await admin
       .from("notification_delivery_log")
       .select("id,user_id,notification_type,title,reference_id,reference_type,reason")
       .eq("channel", "push")
       .eq("status", "failed")
       .gte("created_at", since)
       .limit(200);
+    if (failedErr) throw failedErr;
 
     if (!failed || failed.length === 0) {
       return new Response(JSON.stringify({ ok: true, retried: 0 }), {
@@ -42,10 +43,11 @@ Deno.serve(async (req) => {
     }
 
     const userIds = [...new Set(candidates.map((r: any) => r.user_id).filter(Boolean))];
-    const { data: subs } = await admin
+    const { data: subs, error: subsErr } = await admin
       .from("push_subscriptions")
       .select("id,user_id,endpoint,p256dh,auth,provider,device_token")
       .in("user_id", userIds);
+    if (subsErr) throw subsErr;
 
     const subsByUser = new Map<string, any[]>();
     for (const s of subs ?? []) {
@@ -60,11 +62,14 @@ Deno.serve(async (req) => {
 
     // Look up latest matching notification row per user to recover body/url
     const refIds = [...new Set(candidates.map((r: any) => r.reference_id).filter(Boolean))];
-    const { data: notifRows } = refIds.length > 0
-      ? await admin.from("notifications").select("reference_id,message,type").in("reference_id", refIds)
-      : { data: [] as any[] };
+    let notifRows: any[] = [];
+    if (refIds.length > 0) {
+      const { data: nr, error: nrErr } = await admin.from("notifications").select("reference_id,message,type").in("reference_id", refIds);
+      if (nrErr) throw nrErr;
+      notifRows = nr ?? [];
+    }
     const bodyByRef = new Map<string, { message: string | null; type: string | null }>();
-    (notifRows ?? []).forEach((n: any) => bodyByRef.set(n.reference_id, { message: n.message, type: n.type }));
+    notifRows.forEach((n: any) => bodyByRef.set(n.reference_id, { message: n.message, type: n.type }));
 
     for (const row of candidates) {
       const userSubs = subsByUser.get(row.user_id) || [];
@@ -89,7 +94,10 @@ Deno.serve(async (req) => {
             reference_id: row.reference_id, reference_type: row.reference_type,
           });
         } else {
-          if (r.gone) await admin.from("push_subscriptions").delete().eq("id", s.id);
+          if (r.gone) {
+            const { error: delErr } = await admin.from("push_subscriptions").delete().eq("id", s.id);
+            if (delErr) console.warn("notify-retry delete sub failed:", s.id, delErr.message);
+          }
           newLogs.push({
             user_id: row.user_id, channel: "push", status: r.gone ? "gone" : "dlq",
             reason: `retry:${row.id}:${r.status ?? "?"}:${(r.error ?? "").slice(0, 100)}`,
@@ -99,13 +107,17 @@ Deno.serve(async (req) => {
         }
       }
       // Mark the original row as already retried (append marker to reason)
-      await admin
+      const { error: updErr } = await admin
         .from("notification_delivery_log")
         .update({ reason: `${row.reason || ""} | retry:done` })
         .eq("id", row.id);
+      if (updErr) throw updErr;
     }
 
-    if (newLogs.length > 0) await admin.from("notification_delivery_log").insert(newLogs);
+    if (newLogs.length > 0) {
+      const { error: insErr } = await admin.from("notification_delivery_log").insert(newLogs);
+      if (insErr) throw insErr;
+    }
 
     return new Response(
       JSON.stringify({ ok: true, processed: processedIds.length, retried, success }),

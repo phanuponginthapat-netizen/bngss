@@ -57,12 +57,25 @@ def _cached(text: str) -> tuple[bytes, str] | None:
 
 
 def _store(text: str, data: bytes, ext: str) -> None:
+    try:
+        import disk_guard
+        if disk_guard.is_critical(VOICE_DIR):
+            return
+    except ImportError:
+        pass
     os.makedirs(VOICE_DIR, exist_ok=True)
     path = os.path.join(VOICE_DIR, _key(text) + ext)
     tmp = path + ".part"
-    with open(tmp, "wb") as fh:
-        fh.write(data)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
 
 
 # ------------------------------------------------------------- online voice

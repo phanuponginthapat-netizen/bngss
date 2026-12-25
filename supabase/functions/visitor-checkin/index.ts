@@ -3,11 +3,14 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { validVisitorPhoto, visitorRegistrationApproval } from '../_shared/facegateVisitor.ts';
 import { validVisitorLiveness } from '../_shared/visitorLiveness.ts';
+import { rateLimit } from '../_shared/rateLimit.ts';
 const reply=(d:unknown,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...corsHeaders,'Content-Type':'application/json'}});
 const Body=z.object({visitor_name:z.string().trim().min(2).max(120),visitor_phone:z.string().trim().regex(/^[0-9+\- ]{6,20}$/).optional().or(z.literal('')),organization:z.string().trim().max(150).optional(),purpose:z.string().trim().min(2).max(300),contact_person_name:z.string().trim().max(120).optional(),vehicle_plate:z.string().trim().max(20).optional(),face_consent:z.boolean().default(false),photo_url:z.string().optional(),face_samples:z.unknown().optional()}).superRefine((v,c)=>{if(v.face_consent&&(!validVisitorLiveness(v.face_samples)||!validVisitorPhoto(v.photo_url)||v.photo_url!==v.face_samples[0].image))c.addIssue({code:z.ZodIssueCode.custom,message:'ต้องถ่ายใบหน้าสดให้ครบทุกมุม',path:['face_samples']});if(v.photo_url&&(!v.face_consent||!validVisitorPhoto(v.photo_url)))c.addIssue({code:z.ZodIssueCode.custom,message:'รูปไม่ถูกต้องหรือยังไม่ยินยอม',path:['photo_url']});});
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response('ok',{headers:corsHeaders});
  if(req.method!=='POST')return reply({error:'method'},405);
+ const rl=await rateLimit(req,{name:'visitor-checkin',limit:10,windowMs:60_000});
+ if(rl.blocked)return rl.response!;
  try{
   const parsed=Body.safeParse(await req.json().catch(()=>null));
   if(!parsed.success)return reply({error:'invalid',fields:parsed.error.flatten().fieldErrors},400);

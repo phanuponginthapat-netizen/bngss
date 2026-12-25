@@ -108,54 +108,71 @@ Deno.serve(async (req) => {
       }
     }
 
+    let notificationInsertError: string | null = null;
     if (notifications.length) {
       const { error: notifErr } = await admin.from("notifications").insert(
         // notifications columns are message/is_read; this function sends the pushes itself.
         notifications.map((n: any) => ({ user_id: n.user_id, title: n.title, message: n.body, type: n.type, is_read: false, push_sent: true })),
       );
-      if (notifErr) console.error("Notification insert error:", notifErr);
+      if (notifErr) {
+        notificationInsertError = notifErr.message;
+        console.error("Notification insert error:", notifErr);
+      }
     }
 
-    const pushResults = await Promise.all(
+    await Promise.all(
       (subs ?? []).map(async (s: any) => {
         const isFcm = s.provider === "fcm" && !!s.device_token;
 
-        const matchingStudent = absent_students.find((st) => {
+        const matchingStudents = absent_students.filter((st) => {
           const pids = parentMap.get(st.student_id) ?? [];
           return pids.includes(s.user_id);
         });
 
-        const label = matchingStudent ? statusLabel(matchingStudent.status) : "ขาดเรียน";
-        const name = matchingStudent?.student_name ?? "นักเรียน";
+        for (const matchingStudent of matchingStudents) {
+          const label = statusLabel(matchingStudent.status);
+          const name = matchingStudent.student_name ?? "นักเรียน";
 
-        const payload = {
-          title: "📋 แจ้งเตือนการขาดเรียน",
-          body: `${name} — ${label} วันที่ ${attendance_date}`,
-          url: "/dashboard/student/attendance",
-          tag: `attendance-absent-${matchingStudent?.student_id ?? "x"}`,
-        };
+          const payload = {
+            title: "📋 แจ้งเตือนการขาดเรียน",
+            body: `${name} — ${label} วันที่ ${attendance_date}`,
+            url: "/dashboard/student/attendance",
+            tag: `attendance-absent-${matchingStudent.student_id}`,
+          };
 
-        const r = isFcm
-          ? await sendFcm(s.device_token, payload)
-          : await pushOne(s, payload);
+          const r = isFcm
+            ? await sendFcm(s.device_token, payload)
+            : await pushOne(s, payload);
 
-        if (r.ok) {
-          sent++;
-        } else {
-          failed++;
-          if (r.gone) {
-            await admin.from("push_subscriptions").delete().eq("id", s.id);
-          }
-          if (r.error && errors.length < 5) {
-            errors.push(`${r.status ?? "?"}: ${r.error}`);
+          if (r.ok) {
+            sent++;
+          } else {
+            failed++;
+            if (r.gone) {
+              const { error: delErr } = await admin.from("push_subscriptions").delete().eq("id", s.id);
+              if (delErr) console.warn("notify-parent-absence delete sub failed:", s.id, delErr.message);
+              break;
+            }
+            if (r.error && errors.length < 5) {
+              errors.push(`${r.status ?? "?"}: ${r.error}`);
+            }
           }
         }
       }),
     );
 
+    const hasError = Boolean(notificationInsertError) || (sent === 0 && failed > 0);
     return new Response(
-      JSON.stringify({ sent, failed, total: subs?.length ?? 0, notifications: notifications.length, errors }),
-      { headers: { ...corsHeadersWithCron, "Content-Type": "application/json" } },
+      JSON.stringify({
+        ok: !hasError,
+        sent,
+        failed,
+        total: subs?.length ?? 0,
+        notifications: notificationInsertError ? 0 : notifications.length,
+        notificationError: notificationInsertError,
+        errors,
+      }),
+      { status: hasError ? 500 : 200, headers: { ...corsHeadersWithCron, "Content-Type": "application/json" } },
     );
   } catch (err: any) {
     return new Response(JSON.stringify({ error: err?.message || String(err) }), {

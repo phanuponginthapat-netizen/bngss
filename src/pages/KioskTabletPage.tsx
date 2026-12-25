@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Settings, Camera, WifiOff } from "lucide-react";
+import { kioskCredentialHeaders } from "@/lib/kioskDeviceCredential";
 
 const HUB_KEY = "kiosk_tablet_hub_url";
 const CAM_KEY = "kiosk_tablet_camera_id";
@@ -272,10 +273,14 @@ export default function KioskTabletPage() {
       const shot = grab(640, 0.82);
       if (!shot) return;
       busyRef.current = true;
+      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
       try {
-        const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
-        const res = await fetch(`${hub}/scan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: shot.split(",")[1] }), signal: ctrl.signal });
-        clearTimeout(t);
+        const res = await fetch(`${hub}/scan`, { method: "POST", headers: { "content-type": "application/json", ...kioskCredentialHeaders() }, body: JSON.stringify({ image: shot.split(",")[1] }), signal: ctrl.signal });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) say("กรุณาตั้งค่ารหัสเครื่อง (Device Key) ให้ตรงกับตู้หลัก", "bad");
+          else setOnline(false);
+          return;
+        }
         const d: ScanResult = await res.json();
         if (d.result !== "no_face") bump();
         if (d.result === "ok") {
@@ -288,7 +293,7 @@ export default function KioskTabletPage() {
         else say(content.kiosk_subtitle || "กรุณายืนให้ใบหน้าตรงกับกรอบใบหน้าบนหน้าจอ");
       } catch {
         setOnline(false);
-      } finally { busyRef.current = false; }
+      } finally { clearTimeout(t); busyRef.current = false; }
     };
     const id = setInterval(() => void tick(), 900);
     return () => clearInterval(id);

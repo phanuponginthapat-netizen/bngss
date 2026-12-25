@@ -417,7 +417,7 @@ function callOpenAICompatiblePdf(c: OpenAICompatibleCandidate, b64: string) {
     ...(c.extraHeaders || {}),
   };
   if (c.providerType === "openrouter") {
-    headers["HTTP-Referer"] = headers["HTTP-Referer"] || Deno.env.get("APP_URL") || "https://bngss.vercel.app";
+    headers["HTTP-Referer"] = headers["HTTP-Referer"] || Deno.env.get("PUBLIC_ORIGIN") || Deno.env.get("APP_URL") || "https://bngss.online";
     headers["X-Title"] = headers["X-Title"] || "School System";
   }
 

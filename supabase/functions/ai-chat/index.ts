@@ -8,6 +8,7 @@ import { dailyImageLimit, isImagePromptAllowed, safeImagePrompt } from "../_shar
 import { ensureFolderPath, uploadFile } from "../_shared/googleDrive.ts";
 import { DEFAULT_PERSONA, answerMode, buildCharacterPolicy, normalizeChatHistory } from "./promptPolicy.ts";
 import { chatHistoryRows, durableChatContent } from "../_shared/chatPersistence.ts";
+import { addDaysBkkISO } from "../_shared/thaiDate.ts";
 
 import { corsHeadersPost as corsHeaders } from "../_shared/cors.ts";
 
@@ -98,6 +99,7 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
       const imageData = typeof body.image === "string" ? body.image : "";
       const m = imageData.match(/^data:(image\/(png|jpeg|webp));base64,(.+)$/);
       if (!m || !lastUserMsg.trim()) return json(400, { error: "ข้อมูลภาพไม่ถูกต้อง" });
+      if (m[3].length > Math.ceil((10 * 1024 * 1024) / 3) * 4 + 8) return json(400, { error: "ภาพใหญ่เกินไป" });
       const bytes = Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0));
       if (bytes.length > 10 * 1024 * 1024) return json(400, { error: "ภาพใหญ่เกินไป" });
       const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -237,11 +239,15 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
         ["school_name", "school_address", "school_phone", "school_email", "app_name"].forEach(k => { if (map[k]) pub[k] = map[k]; });
         if (Object.keys(pub).length) schoolContext = `\n\nข้อมูลโรงเรียน: ${JSON.stringify(pub)}`;
 
-        const news = newsRes.data;
-        if (news && news.length) {
-          newsContext = `\n\nข่าวล่าสุด: ${news.map((n: any) => `[${n.category}] ${n.title}`).join("; ")}`;
+        if (newsRes.error) {
+          console.warn("AI news context unavailable:", newsRes.error.message);
+        } else {
+          const news = newsRes.data;
+          if (news && news.length) {
+            newsContext = `\n\nข่าวล่าสุด: ${news.map((n: any) => `[${n.category}] ${n.title}`).join("; ")}`;
+          }
+          CTX_CACHE = { persona, botName, languages, schoolContext, knowledgeContext, newsContext, at: Date.now() };
         }
-        CTX_CACHE = { persona, botName, languages, schoolContext, knowledgeContext, newsContext, at: Date.now() };
       } catch (_) {
         return new Response(JSON.stringify({ error: "โหลดบทบาท AI ไม่สำเร็จ กรุณาลองใหม่" }), {
           status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -327,8 +333,7 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
             }
           } catch (_) {}
           try {
-            const since = new Date(); since.setDate(since.getDate()-60);
-            const sinceStr = since.toISOString().slice(0,10);
+            const sinceStr = addDaysBkkISO(-60);
             const { data: att } = await sb.from("attendance").select("attendance_date, status").is("subject_id", null).eq("student_id", stu.id).gte("attendance_date", sinceStr).order("attendance_date",{ascending:false}).limit(60);
             if (att && att.length) {
               let absent=0, late=0, present=0;
@@ -480,7 +485,7 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
             { role: "system", content: "Output 1-2 short English sentences (max 200 chars) describing an educational illustration that helps a child understand the CONCEPT of the problem WITHOUT revealing the final answer. Friendly cartoon whiteboard style, colorful, clear, no numerical answers, no text labels giving away the answer." },
             { role: "user", content: `Student question: ${lastUserText.slice(0, 500)}\n\nTutor explanation: ${String(result.content || "").slice(0, 400)}\n\nImage prompt:` },
           ],
-          temperature: 0.5, max_tokens: 120, functionName: "ai-chat-imgprompt",
+          temperature: 0.5, max_tokens: 120, functionName: "ai-chat-imgprompt", userId: identifier,
         });
         const imgPrompt = String(promptGen.content || "").trim().slice(0, 400);
         if (imgPrompt) {
@@ -557,8 +562,9 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
 
         // Keep the quota-relevant chat log awaited, but don't delay the answer for memory synthesis.
         const updateMemory = async () => {
-        const { data: memRow } = await sb.from("ai_user_memory")
+        const { data: memRow, error: memErr } = await sb.from("ai_user_memory")
           .select("message_count,summary,facts,preferences").eq("user_id", identifier).maybeSingle();
+        if (memErr) console.warn("AI memory select error:", memErr.message);
         const newCount = ((memRow as any)?.message_count ?? 0) + 1;
         const shouldRefresh = newCount % 3 === 0 || !memRow;
         const payload: any = {
@@ -589,10 +595,25 @@ AI ตอบ: ${String(result.content || "").slice(0, 400)}
             }
           } catch (_) {}
         }
-        await sb.from("ai_user_memory").upsert(payload, { onConflict: "user_id" });
+        const { error: memUpErr } = await sb.from("ai_user_memory").upsert(payload, { onConflict: "user_id" });
+        if (memUpErr) console.warn("AI memory upsert error:", memUpErr.message);
         };
         EdgeRuntime.waitUntil(updateMemory().catch(() => { console.warn("AI memory update unavailable"); }));
-      } catch (_) { console.warn("AI chat history save failed"); }
+      } catch (saveErr) {
+        console.warn("AI chat history save failed:", String(saveErr));
+      }
+    }
+
+    if (identifier && !historySaved) {
+      return new Response(JSON.stringify({
+        error: "บันทึกประวัติแชทไม่สำเร็จ กรุณาลองใหม่",
+        reply: result.content,
+        provider: result.provider,
+        model: result.model,
+        historySaved: false,
+      }), {
+        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     return new Response(JSON.stringify({ reply: result.content, provider: result.provider, model: result.model, historySaved }), {

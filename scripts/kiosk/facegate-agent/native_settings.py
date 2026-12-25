@@ -32,15 +32,22 @@ class Settings:
         self.lock=threading.RLock()
         self.values={}
         if os.path.exists(path):
-            with open(path,encoding='utf-8') as f:self.values=validate(json.load(f))
+            try:
+                with open(path,encoding='utf-8') as f:self.values=validate(json.load(f))
+            except Exception as exc:  # noqa: BLE001
+                corrupt=path+'.corrupt'
+                try:os.replace(path,corrupt)
+                except OSError:pass
+                print(f'[settings] corrupt {path} backed up to {corrupt}: {exc}',flush=True)
+                self.values={}
     def merge(self,base):
         with self.lock:return {**base,**self.values}
     def read(self,base):
         merged=self.merge({**DEFAULTS,**base})
         return {key:merged[key] for key in DEFAULTS}
     def _write(self,updated):
-        os.makedirs(os.path.dirname(self.path),exist_ok=True)
-        tmp=self.path+'.tmp'
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)),exist_ok=True)
+        tmp=f'{self.path}.{os.getpid()}.{threading.get_ident()}.tmp'
         with open(tmp,'w',encoding='utf-8') as f:
             json.dump(updated,f);f.flush();os.fsync(f.fileno())
         os.replace(tmp,self.path)

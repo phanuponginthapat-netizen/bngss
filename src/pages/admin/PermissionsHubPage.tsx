@@ -54,7 +54,7 @@ export default function PermissionsHubPage() {
           <div className="rounded-lg border p-6 text-sm text-muted-foreground">
             การให้สิทธิ์เพิ่มเติมรายบุคคล (admin_permission_grants) จะเปิดในเวอร์ชันถัดไป
             ตอนนี้ใช้การกำหนดบทบาทหลักผ่านหน้า
-            <a href="/user-management" className="text-primary underline mx-1">จัดการผู้ใช้</a>
+            <a href="/dashboard/users" className="text-primary underline mx-1">จัดการผู้ใช้</a>
             หรือแผนกผ่านแท็บด้านบน
           </div>
         </TabsContent>
