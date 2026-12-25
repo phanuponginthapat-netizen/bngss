@@ -118,13 +118,23 @@ Deno.serve(async (req) => {
       await verifyCopy(source, new Uint8Array(await response.arrayBuffer()));
     };
 
+    const canWriteRequest = async (bucket: string, path: string): Promise<boolean> => {
+      if (canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) return true;
+      if (bucket === "face-photos" && !caller!.roles.includes("observer") && caller!.userId && /^requests\/[0-9a-f-]{36}\//i.test(path)) {
+        const sid = path.split("/")[1];
+        const { data: own } = await supabaseAdmin.from("students").select("id").eq("id", sid).eq("auth_user_id", caller!.userId).maybeSingle();
+        return Boolean(own?.id);
+      }
+      return false;
+    };
+
     // -------------------------------------------------------------
     // 0a. ACTION: UPLOAD (Inline <= 12 MB directly to Google Drive)
     // -------------------------------------------------------------
     if (action === "upload") {
       const bucket = normalizeBucketName(params.bucket);
       const path = normalizeObjectPath(params.path);
-      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+      if (!(await canWriteRequest(bucket, path))) {
         return json({ error: "Forbidden" }, 403);
       }
       const contentType = String(params.contentType || "application/octet-stream").split(";")[0].trim().toLowerCase();
@@ -151,7 +161,7 @@ Deno.serve(async (req) => {
     if (action === "upload_session") {
       const bucket = normalizeBucketName(params.bucket);
       const path = normalizeObjectPath(params.path);
-      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+      if (!(await canWriteRequest(bucket, path))) {
         return json({ error: "Forbidden" }, 403);
       }
       const contentType = String(params.contentType || "application/octet-stream").split(";")[0].trim().toLowerCase();
@@ -173,7 +183,7 @@ Deno.serve(async (req) => {
     if (action === "register_upload") {
       const bucket = normalizeBucketName(params.bucket);
       const path = normalizeObjectPath(params.path);
-      if (!canWriteDriveObject(bucket, path, caller!.userId, caller!.roles)) {
+      if (!(await canWriteRequest(bucket, path))) {
         return json({ error: "Forbidden" }, 403);
       }
       const driveFileId = String(params.driveFileId || "");
@@ -424,6 +434,7 @@ Deno.serve(async (req) => {
         "Content-Type": contentType,
         "Cache-Control": isPub ? "public, max-age=86400" : "private, max-age=3600",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Disposition": `inline; filename="${encodeURIComponent(registryRow.file_path.split("/").pop() || "file")}"`,
       };
       if (driveRes.headers.get("content-length")) respHeaders["Content-Length"] = driveRes.headers.get("content-length")!;

@@ -45,7 +45,8 @@ Deno.serve(async (req) => {
     const uid = userData?.user?.id;
     if (!uid) return json({ error: "unauthorized" }, 401);
     const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
-    if (!(roles || []).some((r: any) => ["admin", "director"].includes(String(r.role)))) {
+    const roleList = (roles || []).map((r: any) => String(r.role));
+    if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
       return json({ error: "forbidden" }, 403);
     }
 

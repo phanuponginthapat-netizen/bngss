@@ -28,7 +28,8 @@ serve(async (req) => {
     if (!uid) throw new Error("unauthorized");
 
     const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
-    const isAdmin = (roles || []).some((r: any) => r.role === "admin" || r.role === "director");
+    const roleList = (roles || []).map((r: any) => r.role);
+    const isAdmin = !roleList.includes("observer") && roleList.some((r: string) => r === "admin" || r === "director");
     if (!isAdmin) {
       return new Response(JSON.stringify({ error: "admin_required" }), {
         status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },

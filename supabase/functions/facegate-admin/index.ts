@@ -11,7 +11,9 @@ Deno.serve(async req=>{
   if(!token)return reply({error:'unauthorized'},401);
   const {data:auth,error}=await db.auth.getUser(token);if(error||!auth.user)return reply({error:'unauthorized'},401);
   const {data:roles,error:roleError}=await db.from('user_roles').select('role').eq('user_id',auth.user.id);
-  if(roleError)throw roleError;if(!roles?.some(r=>['admin','director'].includes(r.role)))return reply({error:'forbidden'},403);
+  if(roleError)throw roleError;
+  const roleList=(roles??[]).map(r=>r.role);
+  if(roleList.includes('observer')||!roleList.some(r=>['admin','director'].includes(r)))return reply({error:'forbidden'},403);
   const body=await req.json();
   if(body?.action==='approve_visitor_face') {
     if(typeof body.visitor_id!=='string'||!/^[0-9a-f-]{36}$/i.test(body.visitor_id))return reply({error:'invalid visitor'},400);

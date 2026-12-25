@@ -7,6 +7,16 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getSecret } from "./getSecret.ts";
 import { secretKeys } from "./secretKeys.ts";
 
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
 export async function requireCronOrAdmin(
   req: Request,
   corsHeaders: Record<string, string>,
@@ -23,7 +33,7 @@ export async function requireCronOrAdmin(
     } catch { /* ignore, fall through to admin JWT path */ }
   }
   const provided = req.headers.get("x-cron-secret");
-  if (cronSecret && provided && provided === cronSecret) return null;
+  if (cronSecret && provided && timingSafeEqualStr(provided, cronSecret)) return null;
 
   const authHeader = req.headers.get("Authorization") ?? "";
   if (authHeader.startsWith("Bearer ")) {
@@ -40,8 +50,9 @@ export async function requireCronOrAdmin(
           .from("user_roles")
           .select("role")
           .eq("user_id", user.id);
-        const ok = (roles ?? []).some((r: any) =>
-          r.role === "admin" || r.role === "director" 
+        const roleList = (roles ?? []).map((r: any) => r.role);
+        const ok = !roleList.includes("observer") && roleList.some((r: string) =>
+          r === "admin" || r === "director"
         );
         if (ok) return null;
         return new Response(JSON.stringify({ error: "Forbidden" }), {

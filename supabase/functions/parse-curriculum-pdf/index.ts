@@ -62,9 +62,10 @@ serve(async (req) => {
       return new Response(JSON.stringify({ error: "Unauthorized" }),
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
-    const { data: roleRow } = await admin.from("user_roles")
-      .select("role").eq("user_id", callerId).in("role", ["admin","director","teacher"]).maybeSingle();
-    if (!roleRow) {
+    const { data: roleRows } = await admin.from("user_roles")
+      .select("role").eq("user_id", callerId);
+    const roleList = (roleRows || []).map((r: any) => r.role);
+    if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director", "teacher"].includes(r))) {
       return new Response(JSON.stringify({ error: "Forbidden" }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }

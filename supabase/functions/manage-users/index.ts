@@ -493,8 +493,11 @@ serve(async (req) => {
 
     const { data: callerRoles } = await adminClient.from("user_roles").select("role").eq("user_id", caller.id);
     const roleList = (callerRoles || []).map((r: any) => r.role);
-    if (!roleList.some((r: string) => ["admin", "director"].includes(r))) {
-      throw new Error("Admin or director access required");
+    if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
+      return new Response(JSON.stringify({ error: "Admin or director access required" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const body = await req.json();

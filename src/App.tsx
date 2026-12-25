@@ -449,7 +449,7 @@ const App = () => {
                 <Route path="users" element={<ProtectedRoute allowedRoles={["admin", "director"]}><UserManagement /></ProtectedRoute>} />
                 {/* Academic */}
                 <Route path="academic" element={<Navigate to="/dashboard/academic/management" replace />} />
-                <Route path="academic/schedule" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><DepartmentRoute departments={["academic"]} bypassRoles={["student","alumni","parent"]}><SchedulePage /></DepartmentRoute></ProtectedRoute>} />
+                <Route path="academic/schedule" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><DepartmentRoute departments={["academic"]} bypassRoles={["student","parent"]}><SchedulePage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="academic/learning-center" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student"]}><LearningCenterPage /></ProtectedRoute>} />
                 <Route path="admin/special-rooms" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SpecialRoomsPage /></ProtectedRoute>} />
                 <Route path="academic/transcript" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["academic"]}><TranscriptPage /></DepartmentRoute></ProtectedRoute>} />

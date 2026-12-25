@@ -38,11 +38,12 @@ Deno.serve(async (req) => {
     if (!uid) return json({ error: "unauthorized" }, 401);
 
     const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", uid);
-    const allowed = (roles || []).some((r: any) =>
-      ["admin", "director", "teacher", "staff"].includes(String(r.role)));
+    const roleList = (roles || []).map((r: any) => String(r.role));
+    const allowed = !roleList.includes("observer") && roleList.some((r: string) =>
+      ["admin", "director", "teacher", "staff"].includes(r));
     if (!allowed) return json({ error: "forbidden" }, 403);
     // Only admins/directors may replace existing files; other staff can only add new files.
-    const canOverwrite = (roles || []).some((r: any) => ["admin", "director"].includes(String(r.role)));
+    const canOverwrite = roleList.some((r: string) => ["admin", "director"].includes(r));
 
     const body = await req.json();
     const bucket = String(body?.bucket || "");

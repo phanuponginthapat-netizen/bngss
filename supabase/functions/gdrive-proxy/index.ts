@@ -89,15 +89,34 @@ Deno.serve(async (req) => {
       }
     }
 
+    const rawTarget = upload_url ? String(upload_url) : String(path);
+    if (!rawTarget.startsWith("/") || rawTarget.startsWith("//") || rawTarget.includes("@") || rawTarget.includes("\\") || rawTarget.includes("..")) {
+      return json({ error: "invalid path" }, 400);
+    }
     const baseUrl = upload_url
-      ? `https://www.googleapis.com${upload_url}`
-      : `https://www.googleapis.com/drive/v3${path}`;
+      ? `https://www.googleapis.com${rawTarget}`
+      : `https://www.googleapis.com/drive/v3${rawTarget}`;
     const url = new URL(baseUrl);
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "www.googleapis.com" ||
+      !(url.pathname.startsWith("/drive/v3/") || url.pathname.startsWith("/upload/drive/v3/"))
+    ) {
+      return json({ error: "forbidden upstream path" }, 400);
+    }
     Object.entries(query).forEach(([k, v]) => v != null && url.searchParams.set(k, String(v)));
 
+    const safeHeaders: Record<string, string> = {};
+    if (headers && typeof headers === "object") {
+      for (const [k, v] of Object.entries(headers)) {
+        const lower = k.toLowerCase();
+        if (lower === "authorization" || lower === "host" || lower === "cookie") continue;
+        safeHeaders[k] = String(v);
+      }
+    }
     const upstreamHeaders: Record<string, string> = {
+      ...safeHeaders,
       "Authorization": `Bearer ${nativeAccessToken}`,
-      ...headers,
     };
 
     let finalBody: BodyInit | undefined;

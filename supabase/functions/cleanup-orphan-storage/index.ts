@@ -57,7 +57,8 @@ Deno.serve(async (req) => {
       .from("user_roles")
       .select("role")
       .eq("user_id", uid);
-    const allowed = (roles ?? []).some((r: any) => ["admin", "director"].includes(r.role));
+    const roleList = (roles ?? []).map((r: any) => r.role);
+    const allowed = !roleList.includes("observer") && roleList.some((r: string) => ["admin", "director"].includes(r));
     if (!allowed) return json({ error: "Forbidden" }, 403);
 
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};

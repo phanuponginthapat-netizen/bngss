@@ -3,6 +3,7 @@
 // and also emails through send-transactional-email when available.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { authorizeCaller, ADMIN_ROLES } from "../_shared/callerAuth.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { bkkDateISO } from "../_shared/thaiDate.ts";
 
@@ -10,6 +11,8 @@ const DOW_TH = ["อาทิตย์", "จันทร์", "อังคา�
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  const caller = await authorizeCaller(req, corsHeaders, { roles: ADMIN_ROLES, allowCron: true });
+  if (caller instanceof Response) return caller;
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,

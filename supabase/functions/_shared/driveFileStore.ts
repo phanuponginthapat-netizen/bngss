@@ -175,23 +175,27 @@ export function canReadDriveObject(bucket: string, path: string, userId: string 
     "hub-projects",
     "documents",
     "homework-files",
-    "line-vault",
     "app-downloads",
   ]).has(bucket);
 }
 
 export function canWriteDriveObject(bucket: string, path: string, userId: string | null, roles: string[]): boolean {
-  if (!userId) return false;
+  if (!userId || roles.includes("observer")) return false;
   if (roles.some((r) => r === "admin" || r === "director")) return true;
   if (ADMIN_ONLY_WRITE_BUCKETS.has(bucket)) return false;
+  if (bucket === "face-photos" && path.startsWith("facegate-broadcast/")) return false;
   if (roles.includes("teacher")) return true;
+  if (bucket === "face-photos" && path.startsWith("scans/")) return false;
   return SELF_UPLOAD_BUCKETS.has(bucket) && isOwnedByUser(path, userId);
 }
 
 export function canDeleteDriveObject(bucket: string, path: string, userId: string | null, roles: string[]): boolean {
-  if (!userId) return false;
+  if (!userId || roles.includes("observer")) return false;
   if (roles.some((r) => r === "admin" || r === "director")) return true;
   if (ADMIN_ONLY_WRITE_BUCKETS.has(bucket)) return false;
+  if (bucket === "face-photos" && (path.startsWith("facegate-broadcast/") || path.startsWith("scans/"))) {
+    return roles.includes("teacher") && !path.startsWith("facegate-broadcast/");
+  }
   if (isOwnedByUser(path, userId)) return true;
   if (roles.includes("teacher")) {
     return new Set([

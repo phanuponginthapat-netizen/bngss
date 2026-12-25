@@ -132,12 +132,13 @@ Deno.serve(async (req) => {
       }
       callerId = userData.user.id;
       const { data: callerRoles, error: crErr } = await admin.from("user_roles").select("role").eq("user_id", callerId);
-      if (crErr || !(callerRoles ?? []).length) {
+      const roleList = (callerRoles ?? []).map((r: any) => r.role);
+      if (crErr || !roleList.length || roleList.includes("observer")) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
           status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      callerIsStaff = (callerRoles ?? []).some((r: any) => ["admin", "director", "teacher"].includes(r.role));
+      callerIsStaff = roleList.some((r: string) => ["admin", "director", "teacher"].includes(r));
     }
 
     const payload = (await req.json()) as FanoutRequest;

@@ -54,7 +54,8 @@ Deno.serve(async (req) => {
         const { data: { user } } = await userClient.auth.getUser();
         if (user) {
           const { data: roles } = await admin.from("user_roles").select("role").eq("user_id", user.id);
-          isAuthorized = (roles || []).some((r: any) => r.role === "admin" || r.role === "director");
+          const roleList = (roles || []).map((r: any) => r.role);
+          isAuthorized = !roleList.includes("observer") && roleList.some((r: string) => r === "admin" || r === "director");
         }
       }
     }

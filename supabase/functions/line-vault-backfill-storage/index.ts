@@ -45,14 +45,14 @@ Deno.serve(async (req) => {
       auth: { persistSession: false },
     });
 
-    const { data: roleRow } = await admin
+    const { data: roleRows } = await admin
       .from("user_roles")
       .select("role")
-      .eq("user_id", user.id)
-      .in("role", ["admin", "director"])
-      .limit(1)
-      .maybeSingle();
-    if (!roleRow) return json({ error: "forbidden" }, 403);
+      .eq("user_id", user.id);
+    const roleList = (roleRows || []).map((r: any) => r.role);
+    if (roleList.includes("observer") || !roleList.some((r: string) => ["admin", "director"].includes(r))) {
+      return json({ error: "forbidden" }, 403);
+    }
 
     const body = await req.json().catch(() => ({} as any));
     const limit = Math.min(Math.max(Number(body?.limit) || 25, 1), 100);
