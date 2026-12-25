@@ -16,13 +16,13 @@ import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useSystemSettings } from "@/hooks/useSystemSettings";
 import { resolvePostLoginRedirect } from "@/lib/postLoginRedirect";
 import { authRoleRead } from "@/lib/authRoleRead";
+import { safeTaskPath } from "@/lib/navigation/taskEntry";
 
 const Login = () => {
   const navigateEarly = useNavigate();
   const [searchParams] = useSearchParams();
   const nextParam = searchParams.get("next");
-  const safeNext = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : null;
-  const postLoginTarget = safeNext ?? "/dashboard";
+  const postLoginTarget = nextParam ? safeTaskPath(nextParam) : "/dashboard";
 
   // If already signed in, skip the login form entirely —
   // but only when the account actually has a role, otherwise we'd bounce

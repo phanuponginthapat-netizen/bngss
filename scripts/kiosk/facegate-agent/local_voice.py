@@ -344,8 +344,6 @@ def sentences_to_prepare() -> list[str]:
     fixed = [
         settings.get("voice_denied_text") or "",
         settings.get("voice_out_of_window_text") or "",
-        "พบหลายใบหน้า กรุณาเข้ามาคนเดียว",
-        "กรุณาเข้ามาคนเดียว",
         "ไม่สามารถยืนยันตัวตนได้ กรุณามองกล้องอีกครั้ง",
         "ยังไม่มีข้อมูลใบหน้าในระบบ",
         "กรุณามองกล้องอีกครั้ง",

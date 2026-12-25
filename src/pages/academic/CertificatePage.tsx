@@ -1,37 +1,41 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Printer, FileDown } from "lucide-react";
+import { Printer } from "lucide-react";
 import { useSchoolInfo } from "@/components/documents/DocumentHeader";
 import StudentSelector from "@/components/documents/StudentSelector";
 import { openPrintWindow, formatThaiDate, currentThaiDate } from "@/lib/printUtils";
 import { formatFullNameHtml, formatFullName, formatFullNamePlain } from "@/lib/nameFormat";
 import { BEDatePicker } from "@/components/ui/be-date-picker";
 import { useStudentsWithClass } from "@/hooks/useStudentsWithClass";
+import { AcademicReadNotice } from "@/components/academic/AcademicReadNotice";
+import { academicReadState } from "@/lib/academicReadState";
 
 const CertificatePage = () => {
+  const qc = useQueryClient();
   const [studentCode, setStudentCode] = useState("");
   const [completionDate, setCompletionDate] = useState("");
   const [gradeLevel, setGradeLevel] = useState("มัธยมศึกษาปีที่ 6");
   const schoolInfo = useSchoolInfo();
 
-  const { data: classrooms = [] } = useQuery({
+  const { data: classrooms = [], ...classroomsRead } = useQuery({
     queryKey: ["classrooms_for_selector"],
     queryFn: async () => {
-      const { data } = await supabase.from("classrooms").select("*").order("grade_level").order("name");
+      const { data, error } = await supabase.from("classrooms").select("*").order("grade_level").order("name");
+      if (error) throw error;
       return data || [];
     },
   });
-  const { data: students = [] } = useStudentsWithClass();
+  const { data: students = [], ...studentsRead } = useStudentsWithClass();
+  const readState = academicReadState([classroomsRead, studentsRead]);
   const student = students.find((s: any) => s.student_code === studentCode);
 
   const handlePrint = async () => {
-    if (!student) return;
+    if (!student || !readState.ready) return;
     const html = `
       <div class="obec-header">
         <div class="header-emblem">
@@ -92,11 +96,17 @@ const CertificatePage = () => {
           <p className="text-sm text-muted-foreground">หลักฐานแสดงวุฒิการศึกษาตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน</p>
         </div>
         {studentCode && (
-          <Button variant="outline" onClick={handlePrint}>
+          <Button variant="outline" onClick={handlePrint} disabled={!readState.ready || !student}>
             <Printer className="w-4 h-4 mr-2" />พิมพ์เอกสาร
           </Button>
         )}
       </div>
+
+      <AcademicReadNotice
+        error={readState.error}
+        loading={readState.loading}
+        onRetry={() => { void qc.refetchQueries({ type: "active" }); }}
+      />
 
       <div className="flex flex-wrap gap-3 items-end">
         <StudentSelector students={students} classrooms={classrooms} studentCode={studentCode} onStudentChange={setStudentCode} />
@@ -117,7 +127,7 @@ const CertificatePage = () => {
         </div>
       </div>
 
-      {studentCode && student && (
+      {readState.ready && studentCode && student && (
         <Card className="max-w-2xl mx-auto border shadow-sm">
           <CardContent className="p-10">
             <div className="text-center space-y-2 pb-4 border-b-2 border-foreground/20 mb-6">

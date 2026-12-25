@@ -104,7 +104,6 @@ export const EFormTemplateThumbnail = ({
             lineHeight: 1.5,
             boxSizing: "border-box",
           }}
-          // eslint-disable-next-line react/no-danger
           dangerouslySetInnerHTML={{ __html: html }}
         />
       </div>

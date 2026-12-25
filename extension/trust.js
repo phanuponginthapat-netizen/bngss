@@ -4,7 +4,6 @@ self.SB_SCHOOL_ORIGINS = [
   "https://www.bngss.online",
   "https://bngss.lovable.app",
   "https://id-preview--f656e919-7df7-479f-8f52-d6572399e1b5.lovable.app",
-  "https://bngss.vercel.app",
   "http://localhost:8080",
 ];
 self.sbTrustedSchoolUrl = (url) => {

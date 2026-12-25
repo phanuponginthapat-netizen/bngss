@@ -10,7 +10,7 @@ import { Bot, Mic, MicOff, Send, Volume2, VolumeX, X, MessageCircle, Loader2, Pl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_RUNTIME_URL, SUPABASE_RUNTIME_ANON_KEY } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useSystemSettings } from "@/hooks/useSystemSettings";
 import { useAiBotSettings } from "@/hooks/useAiBotSettings";
@@ -670,7 +670,7 @@ export default function AiChatBubble() {
       if (error || !data.session) throw new Error("กรุณาเข้าสู่ระบบก่อนสร้างภาพ");
       let finalUrl: string | null = null;
       await streamImage(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-chat`,
+        `${SUPABASE_RUNTIME_URL}/functions/v1/ai-chat`,
         { mode: "image", messages: [{ role: "user", content: prompt }] },
         (url, isFinal) => {
           if (isFinal) finalUrl = url;
@@ -679,7 +679,7 @@ export default function AiChatBubble() {
           }]);
         },
         undefined,
-        { Authorization: `Bearer ${data.session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY },
+        { Authorization: `Bearer ${data.session.access_token}`, apikey: SUPABASE_RUNTIME_ANON_KEY },
       );
       // Save to history so the image is still there after closing the chat.
       if (finalUrl) {

@@ -160,10 +160,11 @@ async function applyPpFileToSystemInner(
   // ศิษย์เก่า/นักเรียนย้ายห้อง จะไม่อยู่ในห้องที่ระบุ → ค้นซ้ำแบบไม่ผูกห้อง
   const stillMissing = codes.filter((c) => !codeToId.has(c));
   if (classroomId && stillMissing.length > 0) {
-    const { data: extra } = await supabase
+    const { data: extra, error: extraErr } = await supabase
       .from("students")
       .select("id, student_code")
       .in("student_code", stillMissing);
+    if (extraErr) throw new Error(`ค้นหานักเรียนนอกห้องไม่สำเร็จ: ${extraErr.message}`);
     for (const s of extra || []) codeToId.set(String((s as any).student_code), (s as any).id);
   }
 
@@ -224,10 +225,11 @@ async function applyPpFileToSystemInner(
   let targetName: string | null = null;
   if (kind === "pp5" && subjectId) {
     const COLUMN_NAME = "รวม (นำเข้าจากไฟล์ ปพ.5)";
-    const { data: existingCols } = await supabase
+    const { data: existingCols, error: colsErr } = await supabase
       .from("subject_score_columns")
       .select("id, column_name, sort_order")
       .eq("subject_id", subjectId);
+    if (colsErr) throw new Error(`อ่านช่องคะแนนไม่สำเร็จ: ${colsErr.message}`);
 
     const found = (existingCols || []).find((c: any) => c.column_name === COLUMN_NAME);
     if (found) {
@@ -305,8 +307,8 @@ async function applyPpFileToSystemInner(
         // คะแนนระหว่างเรียน / ปลายภาค (จากแผ่นสรุปตัดสินผลการเรียน)
         midterm_score: midS,
         final_score: finS,
-        // ฐานข้อมูลคำนวณคะแนนรวม = เก็บ + กลางภาค + ปลายภาค จึงต้องส่งส่วนที่เหลือเป็นคะแนนเก็บ
-        // มิฉะนั้นคะแนนรวมจากไฟล์จะถูกคำนวณทับเป็น 0
+        // ฐานข้อมูลเก็บ total_score เป็นตัวเลขที่เขียนได้โดยตรง ไม่ได้คำนวณสูตรอัตโนมัติ
+        // เก็บส่วนที่เหลือเป็นคะแนนเก็บเพื่อให้คะแนนย่อยสอดคล้องกับคะแนนรวมจากไฟล์
         assignment_score: hasTotal ? Math.round((total - (midS ?? 0) - (finS ?? 0)) * 100) / 100 : null,
         grade,
         grade_point: grade === "มส" ? null : toGradePoint(grade, hasTotal ? total : null),
@@ -376,7 +378,8 @@ async function writeAssessments(
   for (const def of ASSESS_CATS) {
     const has = consolidated.some((c) => Object.values(c.perSubject || {}).some((v: any) => v?.[def.text] || [0, 1, 2, 3].includes(v?.[def.num])));
     if (!has) continue;
-    const { data: found } = await (supabase as any).from("assessment_criteria").select("id").eq("category", def.cat).eq("title", def.title).maybeSingle();
+    const { data: found, error: foundErr } = await (supabase as any).from("assessment_criteria").select("id").eq("category", def.cat).eq("title", def.title).maybeSingle();
+    if (foundErr) throw foundErr;
     let id = found?.id;
     if (!id) {
       const { data: created, error } = await (supabase as any).from("assessment_criteria")

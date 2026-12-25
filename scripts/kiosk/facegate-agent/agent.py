@@ -1415,7 +1415,7 @@ def door_react(body: dict) -> dict:
     try:
         if result == "ok":
             body["door"] = "opened" if door.open_door(seconds) else "offline"
-        elif result in ("denied", "duplicate", "out_of_window", "multiple_faces"):
+        elif result in ("denied", "duplicate", "out_of_window"):
             if settings.get("door_deny_alarm", True):
                 door.deny()
             body["door"] = "locked"

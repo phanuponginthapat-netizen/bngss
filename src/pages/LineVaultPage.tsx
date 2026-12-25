@@ -124,14 +124,6 @@ function formatBytes(n: number | null) {
 // a blob: URL that <img>/<video>/<audio>/<iframe> can consume without needing
 // to send Authorization headers. This works for Google Drive files too, which
 // can't be embedded via webContentLink from a private account.
-async function getSignedUrl(itemId: string): Promise<string | null> {
-  try {
-    return await getVaultFileUrl(itemId);
-  } catch (e) {
-    console.error("[getSignedUrl]", e);
-    return null;
-  }
-}
 
 function useInView<T extends Element>(rootMargin = "200px") {
   const ref = useRef<T | null>(null);
@@ -166,18 +158,28 @@ function fileExtension(name?: string | null) {
 
 function DocumentThumb({ item, url }: { item: Item; url: string | null }) {
   const [pdfImage, setPdfImage] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfAttempt, setPdfAttempt] = useState(0);
   const isPdf = isPdfMime(item.mime_type, item.original_filename);
   const ext = fileExtension(item.original_filename);
 
   useEffect(() => {
-    if (!isPdf || !url || pdfImage) return;
+    setPdfImage(null);
+    setPdfError(null);
+  }, [item.id, url]);
+
+  useEffect(() => {
+    if (!isPdf || !url) return;
     let cancelled = false;
+    setPdfError(null);
     (async () => {
       try {
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
         const worker = (await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")).default;
         pdfjs.GlobalWorkerOptions.workerSrc = worker;
-        const bytes = await fetch(url).then((response) => response.arrayBuffer());
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`โหลดไฟล์ PDF ไม่สำเร็จ (HTTP ${response.status})`);
+        const bytes = await response.arrayBuffer();
         const pdf = await pdfjs.getDocument({ data: bytes }).promise;
         const page = await pdf.getPage(1);
         const base = page.getViewport({ scale: 1 });
@@ -186,17 +188,40 @@ function DocumentThumb({ item, url }: { item: Item; url: string | null }) {
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
         const context = canvas.getContext("2d");
-        if (!context) return;
+        if (!context) throw new Error("ไม่สามารถสร้างภาพตัวอย่าง PDF ได้");
         await page.render({ canvas, canvasContext: context, viewport }).promise;
         if (!cancelled) setPdfImage(canvas.toDataURL("image/jpeg", 0.78));
       } catch (error) {
         console.error("[LineVault PDF thumbnail]", error);
+        if (!cancelled) setPdfError(error instanceof Error ? error.message : "แสดงตัวอย่าง PDF ไม่สำเร็จ");
       }
     })();
     return () => { cancelled = true; };
-  }, [isPdf, pdfImage, url]);
+  }, [isPdf, url, pdfAttempt]);
 
   if (pdfImage) return <img src={pdfImage} alt={`ตัวอย่าง ${item.title}`} className="h-full w-full object-cover object-top" />;
+  if (pdfError) {
+    return (
+      <div role="alert" className="flex h-full w-full flex-col items-center justify-center gap-2 bg-muted p-3 text-center">
+        <FileText className="h-8 w-8 text-destructive/75" />
+        <span className="line-clamp-2 text-[11px] text-destructive">{pdfError}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2 text-xs"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPdfImage(null);
+            setPdfError(null);
+            setPdfAttempt(a => a + 1);
+          }}
+        >
+          <RefreshCw className="mr-1 h-3 w-3" />ลองใหม่
+        </Button>
+      </div>
+    );
+  }
 
   const Icon = /XLS|XLSX|CSV/.test(ext) ? FileSpreadsheet : /PPT|PPTX/.test(ext) ? Presentation : FileText;
   return (
@@ -212,15 +237,29 @@ function LineVaultThumb({ item, className }: { item: Item; className?: string })
   const { ref, inView } = useInView<HTMLDivElement>();
   const [url, setUrl] = useState<string | null>(null);
   const [videoPoster, setVideoPoster] = useState<string | null>(null);
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const isImg = isImageMime(item.mime_type) || item.kind === "photo";
   const isVid = isVideoMime(item.mime_type);
   const wantThumb = isImg || isVid || item.kind === "file";
 
   useEffect(() => {
-    if (!inView || !wantThumb || url) return;
-    getSignedUrl(item.id).then(u => { setUrl(u); if (!u) setErr(true); }).catch(() => setErr(true));
-  }, [inView, wantThumb, item.id, url]);
+    setUrl(null);
+    setVideoPoster(null);
+    setErr(null);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!inView || !wantThumb) return;
+    let cancelled = false;
+    setErr(null);
+    getVaultFileUrl(item.id)
+      .then(u => { if (!cancelled) setUrl(u); })
+      .catch((error: unknown) => {
+        if (!cancelled) setErr(error instanceof Error ? error.message : "โหลดตัวอย่างไม่สำเร็จ");
+      });
+    return () => { cancelled = true; };
+  }, [inView, wantThumb, item.id, attempt]);
 
   // Generate poster frame from video once we have a blob URL
   useEffect(() => {
@@ -248,27 +287,49 @@ function LineVaultThumb({ item, className }: { item: Item; className?: string })
           const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
           if (!cancelled) setVideoPoster(dataUrl);
         }
-      } catch { if (!cancelled) setErr(true); }
+      } catch (e) { if (!cancelled) setErr(e instanceof Error ? e.message : "สร้างภาพตัวอย่างวิดีโอไม่สำเร็จ"); }
       video.removeAttribute("src");
       video.load();
     };
+    const onError = () => { if (!cancelled) setErr("โหลดตัวอย่างวิดีโอไม่สำเร็จ"); };
     video.addEventListener("loadedmetadata", onLoaded);
     video.addEventListener("seeked", onSeeked);
-    video.addEventListener("error", () => { if (!cancelled) setErr(true); });
-    return () => { cancelled = true; video.removeEventListener("loadedmetadata", onLoaded); video.removeEventListener("seeked", onSeeked); };
+    video.addEventListener("error", onError);
+    return () => {
+      cancelled = true;
+      video.removeEventListener("loadedmetadata", onLoaded);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onError);
+    };
   }, [isVid, url, videoPoster]);
+
+  const retry = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setErr(null);
+    setUrl(null);
+    setVideoPoster(null);
+    setAttempt(a => a + 1);
+  };
 
   const posterSrc = isVid ? videoPoster : (url && !err ? url : null);
 
   return (
     <div ref={ref as any} className={className}>
-      {isImg && posterSrc && !err ? (
+      {err ? (
+        <div role="alert" className="w-full h-full bg-muted flex flex-col items-center justify-center gap-2 p-3 text-center">
+          <ImageIcon className="h-7 w-7 text-destructive/75" />
+          <span className="line-clamp-2 text-[11px] text-destructive">{err}</span>
+          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={retry}>
+            <RefreshCw className="mr-1 h-3 w-3" />ลองใหม่
+          </Button>
+        </div>
+      ) : isImg && posterSrc ? (
         <div className="relative w-full h-full">
           <img
             src={posterSrc}
             loading="lazy"
             alt={item.title}
-            onError={() => setErr(true)}
+            onError={() => setErr("แสดงรูปตัวอย่างไม่สำเร็จ")}
             onContextMenu={(e) => e.preventDefault()}
             className="w-full h-full object-cover select-none"
             draggable={false}
@@ -281,7 +342,7 @@ function LineVaultThumb({ item, className }: { item: Item; className?: string })
             </div>
           )}
         </div>
-      ) : isVid && posterSrc && !err ? (
+      ) : isVid && posterSrc ? (
         <div className="relative h-full w-full">
           <img src={posterSrc} alt={item.title} className="h-full w-full object-cover" />
           <div className="absolute inset-0 flex items-center justify-center bg-foreground/20">
@@ -409,11 +470,17 @@ export default function LineVaultPage() {
         all.push(...data as Item[]);
         if (data.length < 500) break;
       }
-      let nextGroups: Group[] = [];
+      const nextGroups: Group[] = [];
       if (isAdmin) {
-        const { data, error } = await supabase.from("line_vault_groups").select("*").order("created_at", { ascending: false });
-        if (error) throw error;
-        nextGroups = (data ?? []) as Group[];
+        for (let offset = 0; ; offset += 500) {
+          const { data, error } = await supabase.from("line_vault_groups").select("*")
+            .order("created_at", { ascending: false }).order("id", { ascending: false })
+            .range(offset, offset + 499);
+          if (error) throw error;
+          if (!data) throw new Error("โหลดรายการกลุ่ม LINE ไม่สำเร็จ");
+          nextGroups.push(...(data as Group[]));
+          if (data.length < 500) break;
+        }
       }
       if (version === loadVersion.current) { setItems(all); setGroups(nextGroups); }
     } catch (error) {
@@ -767,13 +834,19 @@ function ItemGrid({ items, loading, isAdmin, onOpen, onDelete, onBulkDelete, fet
             const allSel = albumIds.every(id => selected.has(id));
             return (
               <Card key={`album-${first.line_image_set_id}`} className="overflow-hidden hover:shadow-md transition-shadow">
-                <button type="button" onClick={() => setAlbumOpen(row.items)} className="block w-full aspect-video relative group">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setAlbumOpen(row.items)}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setAlbumOpen(row.items); } }}
+                  className="block w-full aspect-video relative group cursor-pointer"
+                >
                   <LineVaultThumb item={first} className="w-full h-full" />
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-                  <div className="absolute bottom-1 right-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5 inline-flex items-center gap-1">
+                  <div className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+                  <div className="pointer-events-none absolute bottom-1 right-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5 inline-flex items-center gap-1">
                     <FolderOpen className="h-3 w-3" />{row.items.length}
                   </div>
-                </button>
+                </div>
                 <div className="p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -828,15 +901,21 @@ function ItemGrid({ items, loading, isAdmin, onOpen, onDelete, onBulkDelete, fet
           return (
             <Card key={item.id} className={`overflow-hidden hover:shadow-md transition-shadow ${isSel ? "ring-2 ring-primary" : ""}`}>
               {item.kind !== "note" && (
-                <button type="button" onClick={() => openItem(item)} className="block w-full aspect-video relative group">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openItem(item)}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openItem(item); } }}
+                  className="block w-full aspect-video relative group cursor-pointer"
+                >
                   <LineVaultThumb item={item} className="w-full h-full" />
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+                  <div className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
                   {isVideoMime(item.mime_type) && (
-                    <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                       <div className="bg-black/60 text-white rounded-full h-10 w-10 flex items-center justify-center">▶</div>
                     </div>
                   )}
-                </button>
+                </div>
               )}
               <div className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -926,7 +1005,14 @@ function ItemGrid({ items, loading, isAdmin, onOpen, onDelete, onBulkDelete, fet
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[60vh] overflow-y-auto">
             {albumOpen?.map(p => (
-              <button key={p.id} onClick={() => { setAlbumOpen(null); setPreviewItem(p); }} className="border rounded p-2 hover:bg-muted text-left space-y-1">
+              <div
+                key={p.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => { setAlbumOpen(null); setPreviewItem(p); }}
+                onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setAlbumOpen(null); setPreviewItem(p); } }}
+                className="border rounded p-2 hover:bg-muted text-left space-y-1 cursor-pointer"
+              >
                 <div className="aspect-square rounded overflow-hidden">
                   <LineVaultThumb item={p} className="w-full h-full" />
                 </div>
@@ -935,7 +1021,7 @@ function ItemGrid({ items, loading, isAdmin, onOpen, onDelete, onBulkDelete, fet
                   <span className="truncate">{p.line_sender_name ? `จาก ${p.line_sender_name}` : ""}</span>
                   <span>{formatBytes(p.size_bytes)}</span>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </DialogContent>

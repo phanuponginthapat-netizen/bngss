@@ -1,11 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import { PageSkeleton } from "@/components/shared";
 import { Printer, FolderOpen, Search } from "lucide-react";
 import { formatFullName } from "@/lib/nameFormat";
@@ -14,50 +13,70 @@ import { useSchoolInfo } from "@/components/documents/DocumentHeader";
 import { openPrintWindow, currentThaiDate } from "@/lib/printUtils";
 import { printByCode } from "@/lib/printTemplate";
 import { buildHeader, buildSignatures, buildSectionTitle, buildSummaryBox, wrapA4Page } from "@/lib/obecReportBuilder";
+import { AcademicReadNotice } from "@/components/academic/AcademicReadNotice";
+import { academicReadState } from "@/lib/academicReadState";
 
 const Pp8Page = () => {
   const { lang } = useLanguage();
   const schoolInfo = useSchoolInfo();
   const [searchCode, setSearchCode] = useState("");
+  const [searchedCode, setSearchedCode] = useState("");
   const [student, setStudent] = useState<any>(null);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [behavior, setBehavior] = useState<any[]>([]);
   const [homeVisits, setHomeVisits] = useState<any[]>([]);
   const [healthRecords, setHealthRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [readError, setReadError] = useState<unknown>(null);
+
+  const readState = academicReadState([], loading, readError);
 
   const L = (th: string, en: string) => lang === "th" ? th : en;
 
   const handleSearch = async () => {
-    if (!searchCode.trim()) return;
+    const code = searchCode.trim();
+    if (!code) return;
     setLoading(true);
+    setReadError(null);
+    setSearchedCode(code);
+    setStudent(null);
+    setAttendance([]);
+    setBehavior([]);
+    setHomeVisits([]);
+    setHealthRecords([]);
 
-    const { data: s } = await supabase
-      .from("students")
-      .select("*, classrooms:classroom_id(name, grade_level)")
-      .eq("student_code", searchCode.trim())
-      .maybeSingle();
+    try {
+      const { data: s, error: studentError } = await supabase
+        .from("students")
+        .select("*, classrooms:classroom_id(name, grade_level)")
+        .eq("student_code", code)
+        .maybeSingle();
+      if (studentError) throw studentError;
 
-    if (!s) {
+      if (!s) return;
+
+      // Fetch related data in parallel
+      const [attRes, behRes, hvRes, hrRes] = await Promise.all([
+        supabase.from("attendance").select("*").is("subject_id", null).eq("student_id", s.id).order("attendance_date", { ascending: false }).limit(100),
+        supabase.from("behavior_records").select("*").eq("student_id", s.id).order("record_date", { ascending: false }).limit(50),
+        supabase.from("home_visits").select("*").eq("student_id", s.id).order("visit_date", { ascending: false }),
+        supabase.from("health_records").select("*").eq("student_id", s.id).order("visit_date", { ascending: false }),
+      ]);
+      for (const res of [attRes, behRes, hvRes, hrRes]) {
+        if (res.error) throw res.error;
+      }
+
+      setStudent(s);
+      setAttendance(attRes.data || []);
+      setBehavior(behRes.data || []);
+      setHomeVisits(hvRes.data || []);
+      setHealthRecords(hrRes.data || []);
+    } catch (error) {
       setStudent(null);
+      setReadError(error);
+    } finally {
       setLoading(false);
-      return;
     }
-    setStudent(s);
-
-    // Fetch related data in parallel
-    const [attRes, behRes, hvRes, hrRes] = await Promise.all([
-      supabase.from("attendance").select("*").is("subject_id", null).eq("student_id", s.id).order("attendance_date", { ascending: false }).limit(100),
-      supabase.from("behavior_records").select("*").eq("student_id", s.id).order("record_date", { ascending: false }).limit(50),
-      supabase.from("home_visits").select("*").eq("student_id", s.id).order("visit_date", { ascending: false }),
-      supabase.from("health_records").select("*").eq("student_id", s.id).order("visit_date", { ascending: false }),
-    ]);
-
-    setAttendance(attRes.data || []);
-    setBehavior(behRes.data || []);
-    setHomeVisits(hvRes.data || []);
-    setHealthRecords(hrRes.data || []);
-    setLoading(false);
   };
 
   const attendanceSummary = {
@@ -74,7 +93,7 @@ const Pp8Page = () => {
   };
 
   const handlePrint = async () => {
-    if (!student) return;
+    if (!student || !readState.ready) return;
     const fullName = formatFullName(student.prefix, student.first_name, student.last_name);
     const cls = student.classrooms ? `${student.classrooms.grade_level} ${student.classrooms.name || ""}` : "-";
     const header = buildHeader({
@@ -121,7 +140,7 @@ const Pp8Page = () => {
           {L("ปพ.8 (ระเบียนสะสม)", "PP.8 (Cumulative Record)")}
         </h1>
         {student && (
-          <Button onClick={handlePrint} size="sm" variant="outline">
+          <Button onClick={handlePrint} size="sm" variant="outline" disabled={!readState.ready}>
             <Printer className="w-4 h-4 mr-1" /> {L("พิมพ์", "Print")}
           </Button>
         )}
@@ -136,18 +155,24 @@ const Pp8Page = () => {
               placeholder={L("กรอกรหัสนักเรียน", "Enter student code")}
               onKeyDown={e => e.key === "Enter" && handleSearch()}
             />
-            <Button onClick={handleSearch} disabled={loading}>
+            <Button onClick={handleSearch} disabled={readState.loading}>
               <Search className="w-4 h-4 mr-1" /> {L("ค้นหา", "Search")}
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      {loading && (
+      <AcademicReadNotice
+        error={readState.error}
+        loading={readState.loading}
+        onRetry={() => { void handleSearch(); }}
+      />
+
+      {readState.loading && (
         <PageSkeleton />
       )}
 
-      {student && !loading && (
+      {student && readState.ready && (
         <div className="space-y-4 print:space-y-2">
           {/* Student Info */}
           <Card>
@@ -235,7 +260,7 @@ const Pp8Page = () => {
         </div>
       )}
 
-      {!student && !loading && searchCode && (
+      {!student && readState.ready && searchedCode && (
         <Card><CardContent className="py-8 text-center text-muted-foreground">{L("ไม่พบนักเรียน", "Student not found")}</CardContent></Card>
       )}
     </div>

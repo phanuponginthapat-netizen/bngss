@@ -111,10 +111,11 @@ export function installGlobalErrorHandler(): void {
 
   // --- window.onerror (legacy) ---
   const prevOnError = window.onerror;
-  window.onerror = function (message, source, lineno, colno, error) {
+  window.onerror = function (...args: Parameters<NonNullable<OnErrorEventHandler>>) {
+    const [message, source, lineno, colno, error] = args;
     const msg = typeof message === "string" ? message : String(message ?? "window.onerror");
     if (isNoise(msg) || isNoise(error?.message)) {
-      if (typeof prevOnError === "function") try { return prevOnError.apply(window, arguments as unknown as Parameters<OnErrorEventHandler>); } catch {}
+      if (typeof prevOnError === "function") try { return prevOnError.apply(window, args); } catch {}
       return false;
     }
     const errorId = genErrorId();
@@ -136,7 +137,7 @@ export function installGlobalErrorHandler(): void {
     try { showToast(display, "window.onerror"); } catch {}
 
     if (typeof prevOnError === "function") {
-      try { return prevOnError.apply(window, arguments as unknown as Parameters<OnErrorEventHandler>); } catch {}
+      try { return prevOnError.apply(window, args); } catch {}
     }
     // Prevent blank screen — returning false still logs but doesn't crash app shell
     return false;

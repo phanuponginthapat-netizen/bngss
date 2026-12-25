@@ -62,139 +62,135 @@ export async function calculateRisk(studentId: string): Promise<RiskResult> {
   let classroomName: string | null = null;
   let classroomId: string | null = null;
 
-  try {
-    // fetch student meta first (for name/code and fallback GPA lookup)
-    const { data: stu, error: studentError } = await supabase
-      .from("students")
-      .select("id, student_code, prefix, first_name, last_name, classroom_id, classrooms!students_classroom_id_fkey(name)")
-      .eq("id", studentId)
-      .maybeSingle();
+  // fetch student meta first (for name/code and fallback GPA lookup)
+  const { data: stu, error: studentError } = await supabase
+    .from("students")
+    .select("id, student_code, prefix, first_name, last_name, classroom_id, classrooms!students_classroom_id_fkey(name)")
+    .eq("id", studentId)
+    .maybeSingle();
 
-    if (studentError) throw studentError;
-    if (!stu) throw new Error("ไม่พบข้อมูลนักเรียน");
-    if (stu) {
-      studentCode = (stu as any).student_code ?? null;
-      classroomId = (stu as any).classroom_id ?? null;
-      const c: any = (stu as any).classrooms;
-      classroomName = c?.name ?? null;
-      studentName = `${(stu as any).prefix || ""}${(stu as any).first_name || ""} ${(stu as any).last_name || ""}`.trim() || null;
-    }
+  if (studentError) throw studentError;
+  if (!stu) throw new Error("ไม่พบข้อมูลนักเรียน");
+  if (stu) {
+    studentCode = (stu as any).student_code ?? null;
+    classroomId = (stu as any).classroom_id ?? null;
+    const c: any = (stu as any).classrooms;
+    classroomName = c?.name ?? null;
+    studentName = `${(stu as any).prefix || ""}${(stu as any).first_name || ""} ${(stu as any).last_name || ""}`.trim() || null;
+  }
 
-    // parallel fetch all signals
-    const [attRes, remRes, behaviorRes, sdqRes, scoreRes] = await Promise.all([
-      // attendance — last ~90 days or all if few
-      supabase
-        .from("attendance")
-        .select("status, attendance_date").is("subject_id", null)
-        .eq("student_id", studentId)
-        .order("attendance_date", { ascending: false })
-        .limit(500),
-      // grade remediation — 0 ร มส มผ that not yet passed
-      (supabase as any)
-        .from("grade_remediation")
-        .select("id, original_grade, status")
-        .eq("student_id", studentId)
-        .in("original_grade", ["0", "ร", "มส", "มผ"])
-        .neq("status", "ผ่าน"),
-      // behavior negative
-      supabase
-        .from("behavior_records")
-        .select("id, behavior_type, points, created_at")
-        .eq("student_id", studentId)
-        .eq("behavior_type", "negative")
-        .order("created_at", { ascending: false })
-        .limit(100),
-      // SDQ latest
-      supabase
-        .from("sdq_records")
-        .select("total_difficulty, created_at")
-        .eq("student_id", studentId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      // GPAX is a saved cross-subject result, not a column of student_scores.
-      supabase.from("academic_probation").select("gpax").eq("student_id", studentId)
-        .order("academic_year", { ascending: false }).order("semester", { ascending: false })
-        .limit(1).maybeSingle(),
-    ]);
-    for (const result of [attRes, remRes, behaviorRes, sdqRes, scoreRes]) {
-      if (result.error) throw result.error;
-    }
+  // parallel fetch all signals
+  const [attRes, remRes, behaviorRes, sdqRes, scoreRes] = await Promise.all([
+    // attendance — last ~90 days or all if few
+    supabase
+      .from("attendance")
+      .select("status, attendance_date").is("subject_id", null)
+      .eq("student_id", studentId)
+      .order("attendance_date", { ascending: false })
+      .limit(500),
+    // grade remediation — 0 ร มส มผ that not yet passed
+    (supabase as any)
+      .from("grade_remediation")
+      .select("id, original_grade, status")
+      .eq("student_id", studentId)
+      .in("original_grade", ["0", "ร", "มส", "มผ"])
+      .neq("status", "ผ่าน"),
+    // behavior negative
+    supabase
+      .from("behavior_records")
+      .select("id, behavior_type, points, created_at")
+      .eq("student_id", studentId)
+      .eq("behavior_type", "negative")
+      .order("created_at", { ascending: false })
+      .limit(100),
+    // SDQ latest
+    supabase
+      .from("sdq_records")
+      .select("total_difficulty, created_at")
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    // GPAX is a saved cross-subject result, not a column of student_scores.
+    supabase.from("academic_probation").select("gpax").eq("student_id", studentId)
+      .order("academic_year", { ascending: false }).order("semester", { ascending: false })
+      .limit(1).maybeSingle(),
+  ]);
+  for (const result of [attRes, remRes, behaviorRes, sdqRes, scoreRes]) {
+    if (result.error) throw result.error;
+  }
 
-    // 1) Attendance <80%
-    const attRows: any[] = (attRes.data as any[]) || [];
-    if (attRows.length > 0) {
-      const total = attRows.length;
-      // present = present + late considered attended (matches attendance-daily-report: present+late counted as มาเรียน)
-      const present = attRows.filter((r) => r.status === "present" || r.status === "late").length;
-      // also count leave as partial? OBEC counts leave as not present for 80% threshold, so exclude
-      const rate = total > 0 ? Math.round((present / total) * 10000) / 100 : 100;
-      details.attendanceRate = rate;
-      details.totalAttendanceDays = total;
-      if (rate < ATTENDANCE_THRESHOLD) {
-        // weight: <70% => 2 points, 70-80 => 1 point
-        const w = rate < 70 ? 2 : 1;
-        score += w;
-        reasons.push(`อัตราการมาเรียนต่ำกว่า 80% (${rate.toFixed(1)}% จาก ${total} วัน)`);
-      }
-    } else {
-      details.attendanceRate = null;
-      // no data => no penalty, but do not assume risk
+  // 1) Attendance <80%
+  const attRows: any[] = (attRes.data as any[]) || [];
+  if (attRows.length > 0) {
+    const total = attRows.length;
+    // present = present + late considered attended (matches attendance-daily-report: present+late counted as มาเรียน)
+    const present = attRows.filter((r) => r.status === "present" || r.status === "late").length;
+    // also count leave as partial? OBEC counts leave as not present for 80% threshold, so exclude
+    const rate = total > 0 ? Math.round((present / total) * 10000) / 100 : 100;
+    details.attendanceRate = rate;
+    details.totalAttendanceDays = total;
+    if (rate < ATTENDANCE_THRESHOLD) {
+      // weight: <70% => 2 points, 70-80 => 1 point
+      const w = rate < 70 ? 2 : 1;
+      score += w;
+      reasons.push(`อัตราการมาเรียนต่ำกว่า 80% (${rate.toFixed(1)}% จาก ${total} วัน)`);
     }
+  } else {
+    details.attendanceRate = null;
+    // no data => no penalty, but do not assume risk
+  }
 
-    // 2) ติด 0 ร มส มผ count
-    const remRows: any[] = (remRes.data as any[]) || [];
-    const remediationCount = remRows.length;
-    details.remediationCount = remediationCount;
-    if (remediationCount > 0) {
-      score += remediationCount >= 3 ? 2 : 1;
-      // list grades if available
-      const grades = remRows.map((r) => r.original_grade).join(", ");
-      reasons.push(`ติด 0/ร/มส/มผ จำนวน ${remediationCount} วิชา${grades ? ` (${grades})` : ""}`);
-    }
+  // 2) ติด 0 ร มส มผ count
+  const remRows: any[] = (remRes.data as any[]) || [];
+  const remediationCount = remRows.length;
+  details.remediationCount = remediationCount;
+  if (remediationCount > 0) {
+    score += remediationCount >= 3 ? 2 : 1;
+    // list grades if available
+    const grades = remRows.map((r) => r.original_grade).join(", ");
+    reasons.push(`ติด 0/ร/มส/มผ จำนวน ${remediationCount} วิชา${grades ? ` (${grades})` : ""}`);
+  }
 
-    // 3) GPA <2.0
-    const rawGpax = scoreRes.data?.gpax;
-    const gpa = rawGpax !== null && rawGpax !== undefined && Number.isFinite(Number(rawGpax)) ? Number(rawGpax) : null;
-    details.gpa = gpa;
-    if (gpa !== null && gpa < GPA_THRESHOLD) {
-      score += gpa < 1.5 ? 2 : 1;
-      reasons.push(`GPAX ต่ำกว่า 2.0 (${gpa.toFixed(2)})`);
-    }
+  // 3) GPA <2.0
+  const rawGpax = scoreRes.data?.gpax;
+  const gpa = rawGpax !== null && rawGpax !== undefined && Number.isFinite(Number(rawGpax)) ? Number(rawGpax) : null;
+  details.gpa = gpa;
+  if (gpa !== null && gpa < GPA_THRESHOLD) {
+    score += gpa < 1.5 ? 2 : 1;
+    reasons.push(`GPAX ต่ำกว่า 2.0 (${gpa.toFixed(2)})`);
+  }
 
-    // 4) Behavior incidents (negative)
-    const behRows: any[] = (behaviorRes.data as any[]) || [];
-    const negCount = behRows.length;
-    details.behaviorNegativeCount = negCount;
-    // also sum points for context
-    const totalNegPoints = behRows.reduce((s, r) => s + (Number(r.points) || 0), 0);
-    details.behaviorTotalPoints = totalNegPoints;
-    if (negCount >= BEHAVIOR_THRESHOLD) {
-      score += negCount >= 5 ? 2 : 1;
-      reasons.push(`พฤติกรรมเชิงลบ ${negCount} ครั้ง${totalNegPoints ? ` (หัก ${totalNegPoints} คะแนน)` : ""}`);
-    } else if (negCount > 0 && negCount < BEHAVIOR_THRESHOLD) {
-      // 1-2 times not enough for score but mention as watch? not added to reasons to avoid noise
-    }
+  // 4) Behavior incidents (negative)
+  const behRows: any[] = (behaviorRes.data as any[]) || [];
+  const negCount = behRows.length;
+  details.behaviorNegativeCount = negCount;
+  // also sum points for context
+  const totalNegPoints = behRows.reduce((s, r) => s + (Number(r.points) || 0), 0);
+  details.behaviorTotalPoints = totalNegPoints;
+  if (negCount >= BEHAVIOR_THRESHOLD) {
+    score += negCount >= 5 ? 2 : 1;
+    reasons.push(`พฤติกรรมเชิงลบ ${negCount} ครั้ง${totalNegPoints ? ` (หัก ${totalNegPoints} คะแนน)` : ""}`);
+  } else if (negCount > 0 && negCount < BEHAVIOR_THRESHOLD) {
+    // 1-2 times not enough for score but mention as watch? not added to reasons to avoid noise
+  }
 
-    // 5) SDQ high
-    const sdqRow: any = (sdqRes as any)?.data;
-    if (sdqRow && typeof sdqRow.total_difficulty === "number") {
-      const total = Number(sdqRow.total_difficulty);
-      details.sdqTotal = total;
-      details.sdqLevel = sdqLevelThai(total);
-      if (total >= SDQ_HIGH) {
-        score += 2;
-        reasons.push(`SDQ อยู่ในเกณฑ์มีปัญหา (คะแนนรวม ${total}/40)`);
-      } else if (total >= SDQ_BORDERLINE) {
-        score += 1;
-        reasons.push(`SDQ อยู่ในเกณฑ์เสี่ยง (คะแนนรวม ${total}/40)`);
-      }
-      // anti-prosocial very low? prosocial score <4 could be extra signal but not required
-    } else {
-      details.sdqTotal = null;
+  // 5) SDQ high
+  const sdqRow: any = (sdqRes as any)?.data;
+  if (sdqRow && typeof sdqRow.total_difficulty === "number") {
+    const total = Number(sdqRow.total_difficulty);
+    details.sdqTotal = total;
+    details.sdqLevel = sdqLevelThai(total);
+    if (total >= SDQ_HIGH) {
+      score += 2;
+      reasons.push(`SDQ อยู่ในเกณฑ์มีปัญหา (คะแนนรวม ${total}/40)`);
+    } else if (total >= SDQ_BORDERLINE) {
+      score += 1;
+      reasons.push(`SDQ อยู่ในเกณฑ์เสี่ยง (คะแนนรวม ${total}/40)`);
     }
-  } catch (e) {
-    throw e;
+    // anti-prosocial very low? prosocial score <4 could be extra signal but not required
+  } else {
+    details.sdqTotal = null;
   }
 
   const riskLevel = toLevel(score);
@@ -242,13 +238,9 @@ export async function getAtRiskStudents(options?: {
     while (idx < ids.length) {
       const cur = idx++;
       const id = ids[cur];
-      try {
-        const r = await calculateRisk(id);
-        if (!onlyHigh || r.riskLevel === "high") {
-          results.push(r);
-        }
-      } catch (e) {
-        throw e;
+      const r = await calculateRisk(id);
+      if (!onlyHigh || r.riskLevel === "high") {
+        results.push(r);
       }
     }
   }

@@ -16,6 +16,15 @@ class RetentionTests(unittest.TestCase):
     def test_missing_current_stops_deletion(self):
         with self.assertRaises(ValueError):
             module.candidates(["bngss-scanner-build-7.apk"], "bngss-scanner-build-8.apk", "scanner")
+    def test_manifest_verification_matches_fileName_and_url(self):
+        module.verify_manifest_current({"fileName": "facegate-agent-v1.15.3-1.zip"}, "facegate-agent-v1.15.3-1.zip")
+        module.verify_manifest_current({"url": "https://example.test/bngss-scanner-build-9.apk?token=x"}, "bngss-scanner-build-9.apk")
+        module.verify_manifest_current({"files": [{"name": "bngss-scanner-build-9.apk"}]}, "bngss-scanner-build-9.apk")
+    def test_manifest_mismatch_blocks_pruning(self):
+        with self.assertRaises(ValueError):
+            module.verify_manifest_current({"fileName": "bngss-app-v1.0.115-115.apk"}, "bngss-app-v1.0.116-116.apk")
+        with self.assertRaises(ValueError):
+            module.verify_manifest_current(None, "bngss-app-v1.0.116-116.apk")
 
 if __name__ == "__main__":
     unittest.main()

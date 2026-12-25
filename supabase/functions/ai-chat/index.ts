@@ -277,7 +277,7 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
           if (p && Object.keys(p).length) parts.push(`ความชอบ/สไตล์: ${JSON.stringify(p).slice(0, 400)}`);
           if (parts.length) memoryContext = `\n\n[ความจำเกี่ยวกับผู้ใช้ — ใช้เพื่อตอบให้ตรงใจ ห้ามเปิดเผยตรงๆ]\n${parts.join("\n")}`;
         }
-      } catch (_) {}
+      } catch (e) { console.warn("[ai-chat] memory read failed:", e instanceof Error ? e.message : String(e)); }
     }
 
     // ---- Student Tutor personalization (weak subjects, 0 ร มส, attendance) ----
@@ -308,7 +308,8 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
           parts.push(`[บริบทนักเรียนสำหรับติวเตอร์ — ปรับการสอนให้ตรงจุด]`);
           parts.push(`นักเรียน: ${stu.first_name || ""} ${stu.last_name || ""} (${stu.student_code}) id=${stu.id}`);
           try {
-            const { data: scores } = await sb.from("student_scores").select("grade, grade_point, total_score, semester, academic_year, subjects!inner(code, name_th)").eq("student_code", stu.student_code).limit(50);
+            const { data: scores, error: scoreErr } = await sb.from("student_scores").select("grade, grade_point, total_score, semester, academic_year, subjects!inner(code, name_th)").eq("student_code", stu.student_code).limit(50);
+            if (scoreErr) throw scoreErr;
             const weak = (scores || []).filter((s: any) => {
               const gp = s.grade_point;
               if (gp != null && Number(gp) < 2) return true;
@@ -324,17 +325,24 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
             } else {
               parts.push(`วิชาที่อ่อน: ไม่พบเกรด 0-2 — ภาพรวมดี`);
             }
-          } catch (_) {}
+          } catch (e) {
+            console.warn("[ai-chat] tutor scores unavailable:", e instanceof Error ? e.message : String(e));
+            parts.push("วิชาที่อ่อน: โหลดข้อมูลคะแนนไม่สำเร็จในขณะนี้");
+          }
           try {
-            const { data: rems } = await sb.from("grade_remediation").select("subject_code, subject_name, term, original_grade, status, fix_deadline").eq("student_id", stu.id).in("original_grade", ["0","ร","มส","มผ"]).order("created_at",{ascending:false}).limit(6);
+            const { data: rems, error: remErr } = await sb.from("grade_remediation").select("subject_code, subject_name, term, original_grade, status, fix_deadline").eq("student_id", stu.id).in("original_grade", ["0","ร","มส","มผ"]).order("created_at",{ascending:false}).limit(6);
+            if (remErr) throw remErr;
             if (rems && rems.length) {
               parts.push(`ติด 0 / ร / มส / มผ ล่าสุด:`);
               rems.forEach((r: any)=> parts.push(`- ${r.subject_code} ${r.subject_name || ""} ${r.term} เกรด ${r.original_grade} สถานะ ${r.status}${r.fix_deadline?` กำหนดแก้ ${r.fix_deadline}`:""}`));
             }
-          } catch (_) {}
+          } catch (e) {
+            console.warn("[ai-chat] tutor remediation unavailable:", e instanceof Error ? e.message : String(e));
+          }
           try {
             const sinceStr = addDaysBkkISO(-60);
-            const { data: att } = await sb.from("attendance").select("attendance_date, status").is("subject_id", null).eq("student_id", stu.id).gte("attendance_date", sinceStr).order("attendance_date",{ascending:false}).limit(60);
+            const { data: att, error: attErr } = await sb.from("attendance").select("attendance_date, status").is("subject_id", null).eq("student_id", stu.id).gte("attendance_date", sinceStr).order("attendance_date",{ascending:false}).limit(60);
+            if (attErr) throw attErr;
             if (att && att.length) {
               let absent=0, late=0, present=0;
               att.forEach((a:any)=>{ const s=String(a.status||"").toLowerCase(); if(s.includes("ขาด")||s==="absent") absent++; else if(s.includes("สาย")||s==="late") late++; else present++; });
@@ -343,17 +351,22 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
               parts.push(`การมาเรียน 60 วัน: รวม ${att.length} มา ${present} ขาด ${absent} สาย ${late} อัตราขาด ${rate}% เสี่ยง${risk}`);
               if(risk==="สูง") parts.push(`คำแนะนำ: เสี่ยงขาดสูง — ชวนวางแผนการมาเรียนอย่างเห็นใจ`);
             }
-          } catch (_) {}
+          } catch (e) {
+            console.warn("[ai-chat] tutor attendance unavailable:", e instanceof Error ? e.message : String(e));
+          }
           try {
-            const { data: beh } = await sb.from("behavior_records").select("record_date, behavior_type, description, points").eq("student_id", stu.id).order("record_date",{ascending:false}).limit(5);
+            const { data: beh, error: behErr } = await sb.from("behavior_records").select("record_date, behavior_type, description, points").eq("student_id", stu.id).order("record_date",{ascending:false}).limit(5);
+            if (behErr) throw behErr;
             if (beh && beh.length) {
               parts.push(`พฤติกรรมล่าสุด: ${beh.map((b:any)=> `${b.record_date}[${b.behavior_type}]${String(b.description||"").slice(0,40)}`).join(" | ")}`);
             }
-          } catch (_) {}
+          } catch (e) {
+            console.warn("[ai-chat] tutor behavior unavailable:", e instanceof Error ? e.message : String(e));
+          }
           parts.push(`วิธีใช้: ปรับตัวอย่างและน้ำเสียงให้ตรงวิชาที่อ่อน ถ้าถามการบ้านให้สอนวิธีคิดแบบ Socratic (ทวนโจทย์→หลักการ→ตัวอย่างคล้ายแก้ทีละขั้น→คำถามนำ→ชวนทำเอง) ห้ามเฉลยตรงสำหรับนักเรียน`);
           studentTutorContext = "\n\n" + parts.join("\n");
         }
-      } catch (_) { /* ignore */ }
+      } catch (e) { console.warn("[ai-chat] tutor context failed:", e instanceof Error ? e.message : String(e)); }
     }
 
     // ตรวจภาษาจากข้อความผู้ใช้ (ถ้ามีอักษรไทย → ตอบไทย)
@@ -434,9 +447,17 @@ async function handleChat(req: Request, onReply?: (text: string) => void) {
     let earlyUserRole: string | null = null;
     try {
       const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-      const { data: roleRow } = await sb.from("user_roles").select("role").eq("user_id", identifier).limit(1).maybeSingle();
-      earlyUserRole = (roleRow as any)?.role || null;
-    } catch (_) {}
+      const { data: roleRows, error: roleErr } = await sb.from("user_roles").select("role").eq("user_id", identifier);
+      if (roleErr) {
+        console.warn("[ai-chat] role lookup failed:", roleErr.message);
+      } else {
+        const list = ((roleRows as any[]) || []).map((r) => String(r.role || ""));
+        const priority = ["admin", "director", "teacher", "observer", "parent", "student", "alumni"];
+        earlyUserRole = priority.find((p) => list.includes(p)) ?? list[0] ?? null;
+      }
+    } catch (e) {
+      console.warn("[ai-chat] role lookup error:", e instanceof Error ? e.message : String(e));
+    }
 
     // ---- Tutor mode: ใช้กับทุกคำถามเชิงวิชาการ (ทุก role) เน้นสอนวิธี+ยกตัวอย่าง ----
     const responseMode = answerMode(lastUserText, earlyUserRole);

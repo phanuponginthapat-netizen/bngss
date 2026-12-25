@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,17 +14,18 @@ import { openPrintWindow, currentThaiDate } from "@/lib/printUtils";
 import { printByCode } from "@/lib/printTemplate";
 import { buildHeader, buildTable, buildSignatures, buildSectionTitle, wrapA4Page } from "@/lib/obecReportBuilder";
 import { BE_OFFSET } from "@/lib/dateBE";
+import { AcademicReadNotice } from "@/components/academic/AcademicReadNotice";
+import { academicReadState } from "@/lib/academicReadState";
 
 const GRADE_LEVELS = ["อ.1","อ.2","อ.3","ป.1","ป.2","ป.3","ป.4","ป.5","ป.6","ม.1","ม.2","ม.3","ม.4","ม.5","ม.6"];
 
 const Pp4Page = () => {
   const { lang } = useLanguage();
-  const { currentAcademicYear } = useAcademicYear();
+  const qc = useQueryClient();
+  const { currentAcademicYear, isLoading: calendarLoading, error: calendarError, isReady: calendarReady } = useAcademicYear();
   const schoolInfo = useSchoolInfo();
   const [semester, setSemester] = useState("1");
   const [academicYearBE, setAcademicYearBE] = useState<number | null>(null);
-  const [subjects, setSubjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
 
   const L = (th: string, en: string) => lang === "th" ? th : en;
 
@@ -34,27 +36,29 @@ const Pp4Page = () => {
   }, [currentAcademicYear]);
 
   useEffect(() => {
-    if (currentAcademicYear && academicYearBE == null) setAcademicYearBE(currentAcademicYear);
-  }, [currentAcademicYear, academicYearBE]);
+    if (calendarReady && currentAcademicYear && academicYearBE == null) setAcademicYearBE(currentAcademicYear);
+  }, [calendarReady, currentAcademicYear, academicYearBE]);
 
-  const yearBE = academicYearBE ?? currentAcademicYear;
+  const yearBE = academicYearBE ?? (calendarReady ? currentAcademicYear : null);
 
-  useEffect(() => {
-    if (!yearBE) return;
-    const fetchSubjects = async () => {
-      setLoading(true);
-      const { data } = await supabase
+  const { data: subjects = [], ...subjectsRead } = useQuery({
+    queryKey: ["pp4_subjects", semester, yearBE],
+    enabled: !!yearBE,
+    queryFn: async () => {
+      if (!yearBE) return [];
+      const { data, error } = await supabase
         .from("subjects")
         .select("*")
         .eq("semester", parseInt(semester))
         .eq("academic_year", yearBE - BE_OFFSET)
         .order("grade_level")
         .order("code");
-      setSubjects(data || []);
-      setLoading(false);
-    };
-    fetchSubjects();
-  }, [semester, yearBE]);
+      if (error) throw error;
+      return data || [];
+    },
+  });
+
+  const readState = academicReadState([subjectsRead], calendarLoading, calendarError);
 
   const byGrade = useMemo(() => {
     const map = new Map<string, any[]>();
@@ -69,6 +73,7 @@ const Pp4Page = () => {
   }, [subjects]);
 
   const handlePrint = async () => {
+    if (!readState.ready || !yearBE) return;
     const sections = GRADE_LEVELS.map((g) => {
       const rows = byGrade.get(g) || [];
       if (rows.length === 0) return "";
@@ -134,15 +139,21 @@ const Pp4Page = () => {
               <SelectItem value="2">{L("ภาคเรียน 2", "Semester 2")}</SelectItem>
             </SelectContent>
           </Select>
-          <Button onClick={handlePrint} size="sm" variant="outline">
+          <Button onClick={handlePrint} size="sm" variant="outline" disabled={!readState.ready || !yearBE}>
             <Printer className="w-4 h-4 mr-1" /> {L("พิมพ์", "Print")}
           </Button>
         </div>
       </div>
 
-      {loading ? (
+      <AcademicReadNotice
+        error={readState.error}
+        loading={readState.loading}
+        onRetry={() => { void qc.refetchQueries({ type: "active" }); }}
+      />
+
+      {readState.loading ? (
         <CardGridSkeleton count={3} />
-      ) : (
+      ) : readState.error ? null : (
         GRADE_LEVELS.map((g) => {
           const rows = byGrade.get(g) || [];
           return (
@@ -169,7 +180,7 @@ const Pp4Page = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {rows.map((s, i) => (
+                      {rows.map((s: any, i: number) => (
                         <TableRow key={s.id}>
                           <TableCell>{i + 1}</TableCell>
                           <TableCell className="font-mono">{s.code}</TableCell>

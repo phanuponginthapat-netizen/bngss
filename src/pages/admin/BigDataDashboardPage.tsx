@@ -30,7 +30,6 @@ import {
   GraduationCap,
   Wallet,
   BookOpen,
-  Bus,
   MonitorSmartphone,
   RefreshCw,
   Database,
@@ -108,7 +107,7 @@ async function safeCount(table: string, opts?: { column?: string }): Promise<num
 // Module card config
 // ---------------------------------------------------------------------------
 type ModuleCard = {
-  key: "attendance" | "grades" | "finance" | "library" | "bus" | "kiosk";
+  key: "attendance" | "grades" | "finance" | "library" | "kiosk";
   title: string;
   icon: React.ElementType;
   color: string;
@@ -121,7 +120,6 @@ const MODULES: ModuleCard[] = [
   { key: "grades", title: "ผลการเรียน", icon: GraduationCap, color: "text-emerald-600", bg: "bg-emerald-500/10", route: "/dashboard/academic/management" },
   { key: "finance", title: "การเงิน / งบประมาณ", icon: Wallet, color: "text-amber-600", bg: "bg-amber-500/10", route: "/dashboard/finance/budget" },
   { key: "library", title: "ห้องสมุด", icon: BookOpen, color: "text-purple-600", bg: "bg-purple-500/10", route: "/dashboard/admin/ict-catalog" },
-  { key: "bus", title: "รถรับ-ส่ง", icon: Bus, color: "text-cyan-600", bg: "bg-cyan-500/10" },
   { key: "kiosk", title: "Kiosk / สแกนหน้า", icon: MonitorSmartphone, color: "text-rose-600", bg: "bg-rose-500/10", route: "/dashboard/admin/kiosk-health" },
 ];
 
@@ -364,7 +362,7 @@ export default function BigDataDashboardPage() {
           <Skeleton className="h-9 w-24" />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => (
+          {Array.from({ length: 5 }).map((_, i) => (
             <Card key={i}>
               <CardHeader className="pb-2">
                 <Skeleton className="h-4 w-32" />
@@ -703,62 +701,12 @@ export default function BigDataDashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Bus */}
-        <Card className="flex flex-col">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <span className={`p-1.5 rounded-md ${MODULES[4].bg}`}>
-                <Bus className={`w-4 h-4 ${MODULES[4].color}`} />
-              </span>
-              รถรับ-ส่ง (Bus)
-            </CardTitle>
-            <CardDescription className="text-xs">bus_routes • {fmtNum(bus?.total_routes)} เส้นทาง</CardDescription>
-          </CardHeader>
-          <CardContent className="flex-1 flex flex-col gap-2">
-            <div className="flex items-baseline gap-2">
-              <div className="text-3xl font-bold">{fmtNum(bus?.total_routes)}</div>
-              <span className="text-sm text-muted-foreground">เส้นทาง</span>
-              <div className="ml-auto flex gap-1 flex-wrap justify-end">
-                {Object.entries(bus?.by_status ?? {})
-                  .slice(0, 3)
-                  .map(([k, v]) => (
-                    <Badge key={k} variant="outline" className="text-[11px]">
-                      {k}: {fmtNum(v as number)}
-                    </Badge>
-                  ))}
-                {Object.keys(bus?.by_status ?? {}).length === 0 && <Badge variant="secondary">ไม่มีสถานะ</Badge>}
-              </div>
-            </div>
-            <div className="h-[72px] w-full -mx-1">
-              {chartData?.busBar && chartData.busBar.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData.busBar}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                    <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} />
-                    <YAxis tick={{ fontSize: 10 }} width={24} allowDecimals={false} />
-                    <Tooltip contentStyle={{ fontSize: 12 }} />
-                    <Bar dataKey="value" fill="#06b6d4" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full w-full rounded bg-muted flex items-center justify-center text-xs text-muted-foreground">
-                  {bus?.total_routes === 0 ? "ยังไม่มีเส้นทาง" : "ไม่มีข้อมูลสถานะ"}
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-muted-foreground">GPS / สายรถ</span>
-              <Badge variant="outline" className="text-xs">ปิดใช้งานชั่วคราว</Badge>
-            </div>
-          </CardContent>
-        </Card>
-
         {/* Kiosk */}
         <Card className="flex flex-col">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <span className={`p-1.5 rounded-md ${MODULES[5].bg}`}>
-                <MonitorSmartphone className={`w-4 h-4 ${MODULES[5].color}`} />
+              <span className={`p-1.5 rounded-md ${MODULES[4].bg}`}>
+                <MonitorSmartphone className={`w-4 h-4 ${MODULES[4].color}`} />
               </span>
               Kiosk / Face Scan
             </CardTitle>
@@ -789,7 +737,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">Door / ประตู</span>
-              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[5].route; if (r) navigate(r); }}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[4].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>

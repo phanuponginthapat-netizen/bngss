@@ -15,10 +15,17 @@ export interface YearCheck {
   label: string;
 }
 
-/** ปีการศึกษาไทยเริ่มพฤษภาคม → ก่อนพฤษภาคมยังนับเป็นปีก่อนหน้า */
+/** ปีการศึกษาไทยเริ่มพฤษภาคม → ก่อนพฤษภาคมยังนับเป็นปีก่อนหน้า (เขตเวลา Asia/Bangkok) */
 export function currentAcademicYearBE(now = new Date()): number {
-  const be = now.getFullYear() + BE_OFFSET;
-  return now.getMonth() + 1 >= 5 ? be : be - 1;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(now);
+  const year = Number(parts.find((p) => p.type === "year")?.value);
+  const month = Number(parts.find((p) => p.type === "month")?.value);
+  const be = year + BE_OFFSET;
+  return month >= 5 ? be : be - 1;
 }
 
 let periodCache: { day: string; expiresAt: number; period: { year: number; semester?: number } } | null = null;
@@ -28,24 +35,20 @@ export function clearCurrentPeriodCache() { periodCache = null; }
 export async function getCurrentPeriod(): Promise<{ year: number; semester?: number }> {
   const day = todayBangkok();
   if (periodCache?.day === day && Date.now() < periodCache.expiresAt) return periodCache.period;
-  try {
-    const [{ data, error }, { data: settings, error: settingsError }] = await Promise.all([supabase
-      .from("academic_periods")
-      .select("academic_year_be, semester, start_date, end_date"),
-      supabase.from("school_settings").select("setting_key, setting_value").in("setting_key", ["academic_year_override", "semester_override"])]);
-    if (error || settingsError) throw error || settingsError;
-    const resolved = resolveAcademicPeriod(data ?? [], day);
-    const overrideYear = Number(settings?.find(s => s.setting_key === "academic_year_override")?.setting_value);
-    const overrideSemester = Number(settings?.find(s => s.setting_key === "semester_override")?.setting_value);
-    if (resolved || (overrideYear > 2000 && (overrideSemester === 1 || overrideSemester === 2))) {
-      const period = { year: overrideYear > 2000 ? overrideYear : resolved?.yearBE ?? currentAcademicYearBE(), semester: overrideSemester === 1 || overrideSemester === 2 ? overrideSemester : resolved?.semester };
-      periodCache = { day, expiresAt: Date.now() + 60_000, period };
-      return period;
-    }
-  } catch {
-    /* ตารางอาจยังไม่มีข้อมูล */
+  const [{ data, error }, { data: settings, error: settingsError }] = await Promise.all([supabase
+    .from("academic_periods")
+    .select("academic_year_be, semester, start_date, end_date"),
+    supabase.from("school_settings").select("setting_key, setting_value").in("setting_key", ["academic_year_override", "semester_override"])]);
+  if (error || settingsError) throw error || settingsError;
+  const resolved = resolveAcademicPeriod(data ?? [], day);
+  const overrideYear = Number(settings?.find(s => s.setting_key === "academic_year_override")?.setting_value);
+  const overrideSemester = Number(settings?.find(s => s.setting_key === "semester_override")?.setting_value);
+  if (resolved || (overrideYear > 2000 && (overrideSemester === 1 || overrideSemester === 2))) {
+    const period = { year: overrideYear > 2000 ? overrideYear : resolved?.yearBE ?? currentAcademicYearBE(), semester: overrideSemester === 1 || overrideSemester === 2 ? overrideSemester : resolved?.semester };
+    periodCache = { day, expiresAt: Date.now() + 60_000, period };
+    return period;
   }
-  // Never retain a failed/empty lookup: retry when the database recovers.
+  // Never retain an empty lookup: retry when academic_periods rows are registered.
   const [year, month] = day.split("-").map(Number);
   return { year: year + BE_OFFSET - (month < 5 ? 1 : 0) };
 }
@@ -80,10 +83,11 @@ export async function matchStudents(
   if (codes.length === 0) return { matched: 0, missing: [] };
   const found = new Set<string>();
   for (let i = 0; i < codes.length; i += 300) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("students")
       .select("student_code")
       .in("student_code", codes.slice(i, i + 300));
+    if (error) throw error;
     for (const s of data || []) found.add(String((s as any).student_code));
   }
   const missing = rows

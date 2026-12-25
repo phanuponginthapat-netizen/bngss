@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildTimeSheetHtml,
   buildWorkReportHtml,
   canUsePersonnelWorkReport,
   isoWeekday,
@@ -65,6 +66,18 @@ describe('personnel work report rules', () => {
     const rows = workMonthRows('2026-12', [{ title:'วันรัฐธรรมน้ญ', event_date:'2026-12-10', end_date:null, publicHoliday:true }], []);
     const html = buildWorkReportHtml(rows, { name:'นาย ทดสอบ', position:'ครู', school:'โรงเรียนทจ.', month:'2026-12' });
     expect(html).toContain('วันหยุดนักขัตฤกษ์ — วันรัฐธรรมน้ญ');
+  });
+  it('keeps work logged on a public holiday visible in buildTimeSheetHtml', () => {
+    const rows = workMonthRows('2026-12', [
+      { title:'วันพ่อแห่งชาติ', event_date:'2026-12-05', end_date:null, publicHoliday:true },
+      { title:'วันรัฐธรรมนูญ', event_date:'2026-12-10', end_date:null, publicHoliday:true },
+    ], [
+      { id:'x', work_date:'2026-12-05', template_id:'t', position_title:'ครู', items:[{ scope:'งานกิจกรรม', detail:'จัดกิจกรรมวันพ่อ' }] },
+    ]);
+    const html = buildTimeSheetHtml(rows, { name:'นาย ทดสอบ', position:'ครู', school:'โรงเรียนทจ.', month:'2026-12', directorName:'ผอ. ทดสอบ', directorTitle:'ผู้อำนวยการ' });
+    expect(html).toContain('<tr><td class="c">5</td><td class="c">ธันวาคม69</td><td>นาย ทดสอบ</td>');
+    expect(html).not.toContain('วันหยุดนักขัตฤกษ์ — วันพ่อแห่งชาติ');
+    expect(html).toContain('วันหยุดนักขัตฤกษ์ — วันรัฐธรรมนูญ');
   });
   it('computes ISO weekday (Mon=1 .. Sun=7)', () => {
     expect(isoWeekday('2027-01-04')).toBe(1);

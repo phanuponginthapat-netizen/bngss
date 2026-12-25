@@ -2,7 +2,7 @@
 // GitHub Actions authenticates with the CI_UPLOAD_TOKEN secret (x-ci-token header);
 // normal app users can no longer write/delete APKs directly.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { deleteFile, ensureFolderPath } from "../_shared/googleDrive.ts";
+import { deleteFile, downloadFile, ensureFolderPath } from "../_shared/googleDrive.ts";
 import {
   DRIVE_ROOT_FOLDER,
   createResumableUploadSession,
@@ -104,6 +104,22 @@ Deno.serve(async (req) => {
       if (headErr) return json({ error: headErr.message }, 500);
       if (!row?.drive_file_id) return json({ error: "missing" }, 404);
       return json({ size: Number(row.size_bytes || 0) });
+    }
+    case "read_json": {
+      if (!validPath(body.path) || !body.path.endsWith(".json")) return json({ error: "invalid_path" }, 400);
+      const { data: row, error: readErr } = await admin.from("cold_storage_registry")
+        .select("size_bytes, drive_file_id")
+        .eq("bucket_name", BUCKET).eq("file_path", body.path).maybeSingle();
+      if (readErr) return json({ error: readErr.message }, 500);
+      if (!row?.drive_file_id) return json({ error: "missing" }, 404);
+      if (Number(row.size_bytes || 0) > 256 * 1024) return json({ error: "manifest_too_large" }, 413);
+      const res = await downloadFile(row.drive_file_id);
+      if (!res.ok) return json({ error: `drive_read_failed_${res.status}` }, 502);
+      const text = await res.text();
+      if (text.length > 256 * 1024) return json({ error: "manifest_too_large" }, 413);
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { return json({ error: "invalid_json" }, 502); }
+      return json({ path: body.path, data: parsed });
     }
     case "delete": {
       const paths = Array.isArray(body.paths) ? body.paths.filter(validPath) : [];

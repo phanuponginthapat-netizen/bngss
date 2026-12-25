@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,15 +15,16 @@ import { useSchoolInfo } from "@/components/documents/DocumentHeader";
 import { openPrintWindow, currentThaiDate, formatThaiDate } from "@/lib/printUtils";
 import { printByCode } from "@/lib/printTemplate";
 import { buildHeader, buildTable, buildSignatures, wrapA4Page } from "@/lib/obecReportBuilder";
+import { AcademicReadNotice } from "@/components/academic/AcademicReadNotice";
+import { academicReadState } from "@/lib/academicReadState";
 
 const Pp3Page = () => {
   const { lang } = useLanguage();
-  const { currentAcademicYear } = useAcademicYear();
+  const qc = useQueryClient();
+  const { currentAcademicYear, isLoading: calendarLoading, error: calendarError } = useAcademicYear();
   const schoolInfo = useSchoolInfo();
   const [graduationLevel, setGraduationLevel] = useState("ป.6");
   const [graduationYear, setGraduationYear] = useState<string>("all");
-  const [graduates, setGraduates] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
 
   const L = (th: string, en: string) => lang === "th" ? th : en;
 
@@ -34,23 +36,25 @@ const Pp3Page = () => {
     return [0, 1, 2, 3].map((i) => currentAcademicYear - i);
   }, [currentAcademicYear]);
 
-  useEffect(() => {
-    const fetchGraduates = async () => {
-      setLoading(true);
+  const { data: graduates = [], ...graduatesRead } = useQuery({
+    queryKey: ["pp3_graduates", graduationLevel, graduationYear],
+    queryFn: async () => {
       let q = supabase
         .from("students")
         .select("*")
         .eq("status", "graduated")
         .eq("graduation_level", graduationLevel);
       if (graduationYear !== "all") q = q.eq("graduation_year", parseInt(graduationYear));
-      const { data } = await q.order("student_code");
-      setGraduates(data || []);
-      setLoading(false);
-    };
-    fetchGraduates();
-  }, [graduationLevel, graduationYear]);
+      const { data, error } = await q.order("student_code");
+      if (error) throw error;
+      return data || [];
+    },
+  });
+
+  const readState = academicReadState([graduatesRead], calendarLoading, calendarError);
 
   const handlePrint = async () => {
+    if (!readState.ready) return;
     const genderTh = (g?: string) => g === "male" || g === "ชาย" ? "ชาย" : g === "female" || g === "หญิง" ? "หญิง" : "-";
     const formatNationalId = (n?: string) => n ? n.replace(/(\d)(\d{4})(\d{5})(\d{2})(\d)/, "$1-$2-$3-$4-$5") : "-";
     const rows = graduates.map((s: any, i: number) => [
@@ -124,12 +128,19 @@ const Pp3Page = () => {
               {gradeLevels.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button onClick={handlePrint} size="sm" variant="outline">
+          <Button onClick={handlePrint} size="sm" variant="outline" disabled={!readState.ready}>
             <Printer className="w-4 h-4 mr-1" /> {L("พิมพ์", "Print")}
           </Button>
         </div>
       </div>
 
+      <AcademicReadNotice
+        error={readState.error}
+        loading={readState.loading}
+        onRetry={() => { void qc.refetchQueries({ type: "active" }); }}
+      />
+
+      {!readState.error && (
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base">
@@ -137,7 +148,7 @@ const Pp3Page = () => {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {readState.loading ? (
             <TableSkeleton rows={6} cols={5} />
           ) : graduates.length === 0 ? (
             <p className="text-center py-8 text-muted-foreground">{L("ไม่พบข้อมูลผู้จบการศึกษา", "No graduates found")}</p>
@@ -154,7 +165,7 @@ const Pp3Page = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {graduates.map((s, i) => (
+                {graduates.map((s: any, i: number) => (
                   <TableRow key={s.id}>
                     <TableCell>{i + 1}</TableCell>
                     <TableCell>{s.student_code}</TableCell>
@@ -169,6 +180,7 @@ const Pp3Page = () => {
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   );
 };

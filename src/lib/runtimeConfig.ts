@@ -101,18 +101,6 @@ function readEnv(): Partial<BackendConfig> {
   }
 }
 
-/**
- * ชุดติดตั้งในโรงเรียน (standalone/hybrid): ห้ามแตะ backend ของระบบหลักเด็ดขาด
- * ใช้เฉพาะค่าจาก /app-config.js ที่ตัวติดตั้งเขียนให้ (ชี้ไปเครื่องแม่ข่ายบน HDD)
- */
-export function isLocalInstall(): boolean {
-  const env: any = (import.meta as any)?.env ?? {};
-  if (env.VITE_STANDALONE === "1") return true;
-  const g = typeof window !== "undefined" ? (window as any).__BNG_CONFIG__ : undefined;
-  const m = String(g?.DEPLOY_MODE || "").toLowerCase();
-  return m === "standalone" || m === "hybrid";
-}
-
 export function getBackendConfig(): BackendConfig {
   // Single hosted Supabase Free Tier backend with Google Drive as the primary file store.
   readLocal();

@@ -57,7 +57,6 @@
         "https://bngss.online/*",
         "https://www.bngss.online/*",
         "https://id-preview--f656e919-7df7-479f-8f52-d6572399e1b5.lovable.app/*",
-        "https://bngss.vercel.app/*",
         "http://localhost:8080/*"
       ],
       "js": [
@@ -86,7 +85,6 @@
         "https://bngss.online/*",
         "https://www.bngss.online/*",
         "https://id-preview--f656e919-7df7-479f-8f52-d6572399e1b5.lovable.app/*",
-        "https://bngss.vercel.app/*",
         "http://localhost:8080/*"
       ],
       "js": [
@@ -106,7 +104,6 @@
         "https://bngss.online/*",
         "https://www.bngss.online/*",
         "https://id-preview--f656e919-7df7-479f-8f52-d6572399e1b5.lovable.app/*",
-        "https://bngss.vercel.app/*",
         "http://localhost:8080/*"
       ],
       "js": [

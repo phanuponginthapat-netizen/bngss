@@ -33,6 +33,8 @@ import { applyPp5FileToSystem, upsertStudentScoresForTerm } from "@/lib/pp5Apply
 import { saveErrorMessage, safeNum } from "@/lib/saveError";
 import { subjectBelongsToTerm } from "@/lib/subjectTermPolicy";
 import { fetchAllRows } from "@/lib/fetchAllRows";
+import { AcademicReadNotice } from "@/components/academic/AcademicReadNotice";
+import { academicReadState } from "@/lib/academicReadState";
 
 const OBEC_PRESETS: Record<string, { title: string; description?: string }[]> = {
   competency: KEY_COMPETENCIES.map(c => ({ title: `${c.no}. ${c.name}`, description: "สมรรถนะสำคัญ สพฐ." })),
@@ -288,7 +290,7 @@ const ScoreEntryTab = () => {
   const rawAssignment: any = filteredAssignments.find((a: any) => a.id === selectedAssignment);
   // วิทยาการคำนวณ: คะแนนรวมอยู่กับวิทยาศาสตร์ ครูวิทยาศาสตร์เป็นผู้กรอก — แสดงคะแนนวิทยาศาสตร์ (ดูอย่างเดียว)
   const isComputing = /วิทยาการคำนวณ/.test(rawAssignment?.subjects?.name_th || "");
-  const { data: linkedScience, isLoading: linkedScienceLoading } = useQuery({
+  const { data: linkedScience, ...linkedScienceRead } = useQuery({
     queryKey: ["computing_linked_science", rawAssignment?.subject_id, rawAssignment?.classrooms?.grade_level],
     enabled: isComputing && !!rawAssignment?.classrooms?.grade_level,
     queryFn: async () => {
@@ -302,9 +304,10 @@ const ScoreEntryTab = () => {
       return (data || []).find((x: any) => !/วิทยาการคำนวณ/.test(x.name_th)) || null;
     },
   });
+  const linkedScienceState = academicReadState([linkedScienceRead]);
   const computingReadOnly = isComputing;
   const currentAssignment: any = isComputing
-    ? (linkedScience ? { ...rawAssignment, subject_id: linkedScience.id, subjects: linkedScience } : undefined)
+    ? (linkedScienceState.ready && linkedScience ? { ...rawAssignment, subject_id: linkedScience.id, subjects: linkedScience } : undefined)
     : rawAssignment;
 
   const { data: indicators = [] } = useQuery({
@@ -699,13 +702,21 @@ const ScoreEntryTab = () => {
       ) : (
 <div className="space-y-3">
         {computingReadOnly && (
-          <Card className="border-primary/40 bg-primary/5"><CardContent className="p-4 text-sm">
-            {linkedScienceLoading ? "กำลังโหลดคะแนนวิทยาศาสตร์…" : linkedScience
-              ? <>วิชาวิทยาการคำนวณไม่ต้องกรอกแยก — แสดงคะแนนของ <strong>{linkedScience.code} {linkedScience.name_th}</strong> ซึ่งครูวิทยาศาสตร์เป็นผู้รวมและกรอก (ดูอย่างเดียว)</>
-              : "ไม่พบวิชาวิทยาศาสตร์ของระดับชั้นนี้ จึงยังแสดงคะแนนไม่ได้"}
-          </CardContent></Card>
+          linkedScienceState.error || linkedScienceState.loading ? (
+            <AcademicReadNotice
+              error={linkedScienceState.error}
+              loading={linkedScienceState.loading}
+              onRetry={() => { void linkedScienceRead.refetch(); }}
+            />
+          ) : (
+            <Card className="border-primary/40 bg-primary/5"><CardContent className="p-4 text-sm">
+              {linkedScience
+                ? <>วิชาวิทยาการคำนวณไม่ต้องกรอกแยก — แสดงคะแนนของ <strong>{linkedScience.code} {linkedScience.name_th}</strong> ซึ่งครูวิทยาศาสตร์เป็นผู้รวมและกรอก (ดูอย่างเดียว)</>
+                : "ไม่พบวิชาวิทยาศาสตร์ของระดับชั้นนี้ จึงยังแสดงคะแนนไม่ได้"}
+            </CardContent></Card>
+          )
         )}
-        {(!computingReadOnly || linkedScience) && (
+        {(!computingReadOnly || (linkedScienceState.ready && linkedScience)) && (
         <Tabs defaultValue="scores" className="space-y-4">
           <TabsList className="w-full justify-start overflow-x-auto flex-nowrap whitespace-nowrap max-w-full">
             <TabsTrigger value="scores" className="gap-1.5"><BookOpen className="w-3.5 h-3.5" /> บันทึกคะแนน</TabsTrigger>
@@ -1052,6 +1063,7 @@ const ScoreEntryTab = () => {
 // ── Score View Tab (ดูผลการเรียน / พิมพ์ ปพ.5) ──
 const ScoreViewTab = () => {
   const { userId, isAdmin, isDirector } = useUserRole();
+  const qc = useQueryClient();
   const [gradeLevel, setGradeLevel] = useState("");
   const [classroomId, setClassroomId] = useState("");
   const [subjectId, setSubjectId] = useState("");
@@ -1069,11 +1081,11 @@ const ScoreViewTab = () => {
   const scoreYear = yearBE > 2400 ? yearBE - BE_OFFSET : yearBE;
   const schoolInfo = useSchoolInfo();
 
-  const { data: allClassrooms = [] } = useQuery({ queryKey: ["classrooms"], queryFn: async () => { const { data, error } = await supabase.from("classrooms").select("*").order("grade_level").order("name"); if (error) throw error; return data || []; } });
-  const { data: allSubjects = [] } = useQuery({ queryKey: ["subjects"], queryFn: async () => { const { data, error } = await supabase.from("subjects").select("*").order("code"); if (error) throw error; return data || []; } });
+  const { data: allClassrooms = [], ...allClassroomsRead } = useQuery({ queryKey: ["classrooms"], queryFn: async () => { const { data, error } = await supabase.from("classrooms").select("*").order("grade_level").order("name"); if (error) throw error; return data || []; } });
+  const { data: allSubjects = [], ...allSubjectsRead } = useQuery({ queryKey: ["subjects"], queryFn: async () => { const { data, error } = await supabase.from("subjects").select("*").order("code"); if (error) throw error; return data || []; } });
 
   // Get current user's personnel row, then their teacher_assignments (only their assigned subject+classroom pairs)
-  const { data: myPersonnel } = useQuery({
+  const { data: myPersonnel, ...personnelRead } = useQuery({
     queryKey: ["pp5_view_personnel", userId],
     enabled: !!userId && !isAdmin && !isDirector,
     queryFn: async () => {
@@ -1083,7 +1095,7 @@ const ScoreViewTab = () => {
     },
   });
 
-  const { data: myAssignments = [] } = useQuery({
+  const { data: myAssignments = [], ...assignmentsRead } = useQuery({
     queryKey: ["pp5_view_assignments", myPersonnel?.id, isAdmin, isDirector],
     enabled: isAdmin || isDirector || !!myPersonnel?.id,
     queryFn: async () => {
@@ -1108,7 +1120,7 @@ const ScoreViewTab = () => {
   const filteredSubjects = gradeLevel ? subjects.filter((s: any) => s.grade_level === gradeLevel &&
     (Number(s.academic_year) > 2400 ? Number(s.academic_year) - BE_OFFSET : Number(s.academic_year)) === scoreYear && subjectBelongsToTerm(s, Number(semester), scoreYear)) : [];
 
-  const { data: classStudents = [] } = useQuery({
+  const { data: classStudents = [], ...studentsRead } = useQuery({
     queryKey: ["pp5_students", classroomId],
     queryFn: async () => {
       if (!classroomId) return [];
@@ -1119,7 +1131,7 @@ const ScoreViewTab = () => {
     enabled: !!classroomId,
   });
 
-  const { data: scores = [] } = useQuery({
+  const { data: scores = [], ...scoresRead } = useQuery({
     queryKey: ["pp5_scores", subjectId, semester, scoreYear],
     queryFn: async () => {
       if (!subjectId) return [];
@@ -1149,7 +1161,7 @@ const ScoreViewTab = () => {
   const gradeOrder = ["4", "3.5", "3", "2.5", "2", "1.5", "1", "0", "ร", "มส"];
   displayData.forEach((s: any) => { const g = s.grade || "0"; gradeDist[g] = (gradeDist[g] || 0) + 1; });
 
-  const { data: teacherAssignment } = useQuery({
+  const { data: teacherAssignment, ...teacherAssignmentRead } = useQuery({
     queryKey: ["pp5_teacher", subjectId, classroomId],
     queryFn: async () => {
       if (!subjectId || !classroomId) return null;
@@ -1160,11 +1172,22 @@ const ScoreViewTab = () => {
     enabled: !!subjectId && !!classroomId,
   });
 
+  const selectorState = academicReadState(
+    [allClassroomsRead, allSubjectsRead, personnelRead, assignmentsRead],
+    calendarLoading,
+    calendarError,
+  );
+  const readState = academicReadState(
+    [allClassroomsRead, allSubjectsRead, personnelRead, assignmentsRead, studentsRead, scoresRead, teacherAssignmentRead],
+    calendarLoading,
+    calendarError,
+  );
+
   const teacherName = teacherAssignment?.personnel
     ? `${teacherAssignment.personnel.prefix || ""}${teacherAssignment.personnel.first_name} ${teacherAssignment.personnel.last_name}` : "";
 
   const handlePrint = async () => {
-    if (!selectedSubject) return;
+    if (!selectedSubject || !readState.ready) return;
     const { printByCode } = await import("@/lib/printTemplate");
 
 
@@ -1279,6 +1302,11 @@ const ScoreViewTab = () => {
 
   return (
     <div className="space-y-4">
+      <AcademicReadNotice
+        error={readState.error}
+        loading={readState.loading}
+        onRetry={() => { void qc.refetchQueries({ type: "active" }); }}
+      />
       <div className="flex gap-2 flex-wrap items-end">
         <Input aria-label="ปีการศึกษา ปพ.5" type="number" className="w-[130px]" value={yearBE} disabled={!termReady}
           onChange={e => { const year = Number(e.target.value); if (Number.isInteger(year) && year > 0) { setYearOverride(year); setSubjectId(""); } }} />
@@ -1288,11 +1316,11 @@ const ScoreViewTab = () => {
             {GRADE_LEVELS.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={classroomId} onValueChange={setClassroomId} disabled={!gradeLevel}>
+        <Select value={classroomId} onValueChange={setClassroomId} disabled={!gradeLevel || !selectorState.ready}>
           <SelectTrigger className="w-[200px]"><SelectValue placeholder={gradeLevel ? "เลือกห้องเรียน" : "เลือกระดับชั้นก่อน"} /></SelectTrigger>
           <SelectContent>{filteredClassrooms.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.grade_level} - {c.name}</SelectItem>)}</SelectContent>
         </Select>
-        <Select value={subjectId} onValueChange={setSubjectId} disabled={!gradeLevel}>
+        <Select value={subjectId} onValueChange={setSubjectId} disabled={!gradeLevel || !selectorState.ready}>
           <SelectTrigger className="w-[300px]"><SelectValue placeholder={gradeLevel ? "เลือกรายวิชา" : "เลือกระดับชั้นก่อน"} /></SelectTrigger>
           <SelectContent>{filteredSubjects.map((s: any) => <SelectItem key={s.id} value={s.id}>{s.code} - {s.name_th}</SelectItem>)}</SelectContent>
         </Select>
@@ -1303,9 +1331,9 @@ const ScoreViewTab = () => {
             <SelectItem value="2">ภาคเรียนที่ 2</SelectItem>
           </SelectContent>
         </Select>
-        {subjectId && <Button variant="outline" onClick={handlePrint}><Printer className="w-4 h-4 mr-2" />พิมพ์ ปพ.5</Button>}
-        {subjectId && <Button variant="outline" onClick={async () => {
-          if (!selectedSubject) return;
+        {subjectId && <Button variant="outline" disabled={!readState.ready || !selectedSubject} onClick={handlePrint}><Printer className="w-4 h-4 mr-2" />พิมพ์ ปพ.5</Button>}
+        {subjectId && <Button variant="outline" disabled={!readState.ready || !selectedSubject} onClick={async () => {
+          if (!selectedSubject || !readState.ready) return;
           const rows = displayData.map((r: any) => ({
             schoolCode: (schoolInfo as any).school_code || "",
             year: String((selectedSubject as any).academic_year || ""),
@@ -1322,8 +1350,8 @@ const ScoreViewTab = () => {
           const { school_name } = schoolInfo as any;
           printPor5(rows, { schoolName: school_name || "โรงเรียน", term: String(semester || (selectedSubject as any).semester || ""), year: String((selectedSubject as any).academic_year || ""), subjectCode: (selectedSubject as any).code || "", subjectName: (selectedSubject as any).name_th || "" });
         }}><Printer className="w-4 h-4 mr-2" />พิมพ์ SchoolMIS</Button>}
-        {subjectId && <Button variant="outline" onClick={async () => {
-          if (!selectedSubject) return;
+        {subjectId && <Button variant="outline" disabled={!readState.ready || !selectedSubject} onClick={async () => {
+          if (!selectedSubject || !readState.ready) return;
           const rows = displayData.map((r: any) => ({
             schoolCode: (schoolInfo as any).school_code || "",
             year: String((selectedSubject as any).academic_year || ""),
@@ -1341,7 +1369,8 @@ const ScoreViewTab = () => {
           toast.success("ส่งออก SchoolMIS แล้ว");
         }}><Download className="w-4 h-4 mr-2" />Export SchoolMIS</Button>}
         {subjectId && selectedSubject && (
-          <Button variant="outline" onClick={async () => {
+          <Button variant="outline" disabled={!readState.ready} onClick={async () => {
+            if (!readState.ready) return;
             const { printByCode } = await import("@/lib/printTemplate");
             await printByCode("pp5_cover", {
               school: { name: schoolInfo.school_name, address: schoolInfo.school_address, logo: schoolInfo.school_logo },
@@ -1354,7 +1383,7 @@ const ScoreViewTab = () => {
         )}
       </div>
 
-      {subjectId && selectedSubject && (
+      {subjectId && selectedSubject && readState.ready && (
         <Card className="border shadow-sm">
           <CardContent className="p-8">
             <div className="text-center border-b border-b-foreground/20 pb-4 mb-4">

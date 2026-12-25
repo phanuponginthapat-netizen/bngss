@@ -167,7 +167,7 @@ export function buildTimeSheetHtml(rows: WorkDay[], heading: { name: string; pos
   const shortMonth = monthName.replace(/\s*พ\.ศ\.\s*/, '').replace(/\s+/g, '').replace(/(\d{2})(\d{2})$/, '$2');
   const body = rows.map(r => {
     const day = Number(r.date.slice(-2));
-    if (r.kind !== 'work') return `<tr class="rest"><td class="c">${day}</td><td class="c">${e(shortMonth)}</td><td class="rest" colspan="6">${e(r.label.replace(/^—\s*|\s*—$/g, ''))}</td></tr>`;
+    if (r.kind !== 'work' && !r.log) return `<tr class="rest"><td class="c">${day}</td><td class="c">${e(shortMonth)}</td><td class="rest" colspan="6">${e(r.label.replace(/^—\s*|\s*—$/g, ''))}</td></tr>`;
     return `<tr><td class="c">${day}</td><td class="c">${e(shortMonth)}</td><td>${e(heading.name)}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
   }).join('');
   return `<style>@page{size:A4;margin:10mm 12mm} .ts{font-family:Sarabun,sans-serif;font-size:10pt;line-height:1.25} .ts header{text-align:center;margin-bottom:3mm;line-height:1.35} .ts .title{font-size:13pt;font-weight:bold} .ts table{width:100%;border-collapse:collapse;table-layout:fixed} .ts th,.ts td{border:1px solid currentColor;padding:0.8mm 1.2mm;vertical-align:middle;overflow-wrap:anywhere} .ts th{font-weight:bold;text-align:center} .ts .c{text-align:center} .ts tr{break-inside:avoid} .ts thead{display:table-header-group} .ts tr.rest td{background:#e2e2e2} .ts td.rest{text-align:center;font-weight:bold} .ts footer{margin-top:7mm;margin-left:45%;text-align:center;line-height:1.6;break-inside:avoid}</style>
