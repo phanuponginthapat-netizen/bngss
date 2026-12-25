@@ -33,6 +33,7 @@ export const STAFF_ONLY_READ_BUCKETS = new Set([
   "asset-photos",
   "ai-import-temp",
   "teaching-reflections",
+  "document-files",
 ]);
 
 /** Buckets where only admin/director may write or delete. */

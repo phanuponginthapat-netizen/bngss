@@ -645,7 +645,7 @@ const TimeClockPage = () => {
         {isAdmin && (
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" size="sm">
-              <Link to="/dashboard/hr/time-clock/diagnostics">
+              <Link to="/dashboard/admin/system-health">
                 <AlertTriangle className="w-4 h-4 mr-2" />วินิจฉัยปัญหา
               </Link>
             </Button>

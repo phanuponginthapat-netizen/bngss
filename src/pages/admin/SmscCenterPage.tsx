@@ -550,10 +550,10 @@ export default function SmscCenterPage() {
               <div className="rounded-lg border p-3">
                 <div className="mb-2 text-sm font-semibold">พฤติกรรม / SDQ / สุขภาพ</div>
                 <div className="space-y-1.5 text-sm">
-                  <Row label="พฤติกรรมเชิงบวก (90 วัน)" value={data.behaviorPositive} href="/dashboard/teacher/behavior" />
-                  <Row label="พฤติกรรมเชิงลบ (90 วัน)" value={data.behaviorNegative} href="/dashboard/teacher/behavior" />
+                  <Row label="พฤติกรรมเชิงบวก (90 วัน)" value={data.behaviorPositive} href="/dashboard/student/behavior" />
+                  <Row label="พฤติกรรมเชิงลบ (90 วัน)" value={data.behaviorNegative} href="/dashboard/student/behavior" />
                   <Row label="บันทึก SDQ" value={data.sdq} href="/dashboard/student/sdq" />
-                  <Row label="บันทึกสุขภาพ" value={data.healthRecords} href="/dashboard/student/health" />
+                  <Row label="บันทึกสุขภาพ" value={data.healthRecords} href="/dashboard/student/health-trend" />
                 </div>
               </div>
               <div className="rounded-lg border p-3">
@@ -627,7 +627,7 @@ export default function SmscCenterPage() {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <div className="text-sm font-semibold">ข้อตกลง PA ครู ({data.paAgreements})</div>
-                <Link to="/dashboard/hr/pa">
+                <Link to="/dashboard/hr/evaluation">
                   <Button size="sm" variant="ghost"><ExternalLink className="mr-1 h-3 w-3" /> เปิด</Button>
                 </Link>
               </div>
@@ -650,9 +650,9 @@ export default function SmscCenterPage() {
             </div>
 
             <div className="grid gap-2 md:grid-cols-3">
-              <Row label="ผลประเมิน 360°" value={data.evaluations} href="/dashboard/hr/evaluations" />
-              <Row label="เยี่ยมบ้านนักเรียน" value={data.homeVisits} href="/dashboard/teacher/home-visits" />
-              <Row label="เอกสารระบบ" value={data.documents} href="/dashboard/admin/documents" />
+              <Row label="ผลประเมิน 360°" value={data.evaluations} href="/dashboard/hr/evaluation" />
+              <Row label="เยี่ยมบ้านนักเรียน" value={data.homeVisits} href="/dashboard/student/home-visit" />
+              <Row label="เอกสารระบบ" value={data.documents} href="/dashboard/admin/document" />
             </div>
           </AccordionContent>
         </AccordionItem>
@@ -670,9 +670,9 @@ export default function SmscCenterPage() {
           </AccordionTrigger>
           <AccordionContent className="space-y-2 px-4 pb-4">
             <div className="grid gap-2 md:grid-cols-2">
-              <Row label="รายวิชาในหลักสูตร" value={data.subjects} href="/dashboard/academic/subjects" />
-              <Row label="ตารางสอน" value={data.schedules} href="/dashboard/academic/schedules" />
-              <Row label="ห้องเรียน" value={data.classrooms} href="/dashboard/academic/classrooms" />
+              <Row label="รายวิชาในหลักสูตร" value={data.subjects} href="/dashboard/academic/management" />
+              <Row label="ตารางสอน" value={data.schedules} href="/dashboard/academic/schedule" />
+              <Row label="ห้องเรียน" value={data.classrooms} href="/dashboard/academic/management" />
               <Row label="ปพ.5 (ผลการเรียน)" value={data.pp5Files} href="/dashboard/academic/pp5" />
               <Row label="ปพ.6 (รายงาน)" value={data.pp6Files} href="/dashboard/academic/pp6" />
               <Row label="เอกสารหลักสูตร (ปพ.4)" value={data.curriculumDocs} href="/dashboard/academic/pp4" />

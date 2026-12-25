@@ -155,7 +155,7 @@ export default function SetupWizardPage() {
         setR("cms", { status: "ok", message: `ตั้งค่าแล้ว: ${name}` });
         return true;
       }
-      setR("cms", { status: "fail", message: "ยังไม่ได้ตั้งชื่อโรงเรียน", detail: "ไปที่ /dashboard/admin/cms-settings" });
+      setR("cms", { status: "fail", message: "ยังไม่ได้ตั้งชื่อโรงเรียน", detail: "ไปที่ /dashboard/admin/cms" });
       return false;
     } catch (e: any) {
       setR("cms", { status: "fail", message: "อ่านค่า CMS ไม่ได้", detail: e.message });
@@ -636,7 +636,7 @@ VITE_SUPABASE_PROJECT_ID=${envPid ?? "<project-ref>"}`;
               <div className="space-y-3">
                 <p className="text-sm">ตั้งชื่อโรงเรียน โลโก้ สี — ระบบจะดึงไปแสดงทุกที่อัตโนมัติ</p>
                 {schoolName && <div className="text-sm">โรงเรียนปัจจุบัน: <b>{schoolName}</b></div>}
-                <Link to="/dashboard/admin/cms-settings">
+                <Link to="/dashboard/admin/cms">
                   <Button variant="outline"><Palette className="h-4 w-4 mr-2" />เปิดหน้า CMS Settings</Button>
                 </Link>
                 <div>

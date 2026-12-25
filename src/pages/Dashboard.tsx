@@ -481,11 +481,11 @@ const Dashboard = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5">
-            <StatRow icon={Heart} label={L("บันทึกสุขภาพ", "Health Records")} value={stats?.healthRecords || 0} onClick={() => navigate("/dashboard/student/health")} />
+            <StatRow icon={Heart} label={L("บันทึกสุขภาพ", "Health Records")} value={stats?.healthRecords || 0} onClick={() => navigate("/dashboard/student/health-trend")} />
             <StatRow icon={CheckCircle2} label={L("พฤติกรรมดี", "Positive Behavior")} value={stats?.positiveB || 0} color="text-success" onClick={() => navigate("/dashboard/student/behavior")} />
             <StatRow icon={XCircle} label={L("พฤติกรรมเชิงลบ", "Negative Behavior")} value={stats?.negativeB || 0} color="text-destructive" onClick={() => navigate("/dashboard/student/behavior")} />
             <StatRow icon={ClipboardList} label="SDQ" value={stats?.sdqCount || 0} onClick={() => navigate("/dashboard/student/sdq")} />
-            <StatRow icon={Users} label={L("เยี่ยมบ้าน", "Home Visits")} value={stats?.homeVisits || 0} onClick={() => navigate("/dashboard/student/home-visits")} />
+            <StatRow icon={Users} label={L("เยี่ยมบ้าน", "Home Visits")} value={stats?.homeVisits || 0} onClick={() => navigate("/dashboard/student/home-visit")} />
             <StatRow icon={FileText} label={L("เอกสารรอดำเนินการ", "Pending Docs")} value={stats?.pendingDocs || 0} color={stats?.pendingDocs ? "text-warning" : undefined} onClick={() => navigate("/dashboard/inbox")} />
           </CardContent>
         </Card>

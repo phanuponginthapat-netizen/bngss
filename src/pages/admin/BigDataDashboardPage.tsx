@@ -113,7 +113,7 @@ type ModuleCard = {
   icon: React.ElementType;
   color: string;
   bg: string;
-  route: string;
+  route?: string;
 };
 
 const MODULES: ModuleCard[] = [
@@ -121,7 +121,7 @@ const MODULES: ModuleCard[] = [
   { key: "grades", title: "ผลการเรียน", icon: GraduationCap, color: "text-emerald-600", bg: "bg-emerald-500/10", route: "/dashboard/academic/management" },
   { key: "finance", title: "การเงิน / งบประมาณ", icon: Wallet, color: "text-amber-600", bg: "bg-amber-500/10", route: "/dashboard/finance/budget" },
   { key: "library", title: "ห้องสมุด", icon: BookOpen, color: "text-purple-600", bg: "bg-purple-500/10", route: "/dashboard/admin/ict-catalog" },
-  { key: "bus", title: "รถรับ-ส่ง", icon: Bus, color: "text-cyan-600", bg: "bg-cyan-500/10", route: "/dashboard/admin/bus" },
+  { key: "bus", title: "รถรับ-ส่ง", icon: Bus, color: "text-cyan-600", bg: "bg-cyan-500/10" },
   { key: "kiosk", title: "Kiosk / สแกนหน้า", icon: MonitorSmartphone, color: "text-rose-600", bg: "bg-rose-500/10", route: "/dashboard/admin/kiosk-health" },
 ];
 
@@ -549,7 +549,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">ดูสแกนล่าสุด 500 รายการ</span>
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[0].route)}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[0].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>
@@ -596,7 +596,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">เกรด A–F distribution</span>
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[1].route)}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[1].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>
@@ -649,7 +649,7 @@ export default function BigDataDashboardPage() {
               )}
             </div>
             <div className="flex items-center justify-end pt-1">
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[2].route)}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[2].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>
@@ -696,7 +696,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">RFID / ยืม-คืน</span>
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[3].route)}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[3].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>
@@ -748,9 +748,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">GPS / สายรถ</span>
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[4].route)}>
-                ดูรายละเอียด
-              </Button>
+              <Badge variant="outline" className="text-xs">ปิดใช้งานชั่วคราว</Badge>
             </div>
           </CardContent>
         </Card>
@@ -791,7 +789,7 @@ export default function BigDataDashboardPage() {
             </div>
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-muted-foreground">Door / ประตู</span>
-              <Button size="sm" variant="outline" onClick={() => navigate(MODULES[5].route)}>
+              <Button size="sm" variant="outline" onClick={() => { const r = MODULES[5].route; if (r) navigate(r); }}>
                 ดูรายละเอียด
               </Button>
             </div>
@@ -1173,9 +1171,6 @@ export default function BigDataDashboardPage() {
             <TabsContent value="bus" className="space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-sm text-muted-foreground">เส้นทางทั้งหมด {fmtNum(bus?.total_routes)} เส้น</p>
-                <Button size="sm" variant="outline" onClick={() => navigate("/dashboard/admin/bus")}>
-                  ไปหน้ารถรับ-ส่ง
-                </Button>
               </div>
               {(bus?.sample?.length ?? 0) === 0 ? (
                 <p className="text-sm text-muted-foreground text-center py-8 border rounded">
