@@ -1,9 +1,23 @@
 import type { AppRole } from '@/hooks/useUserRole';
 
 export type WorkItem = { scope: string; detail: string };
+export type RoutineWorkItem = { scope: string; detail: string; days: number[] };
 export type WorkLog = { id: string; work_date: string; template_id: string; position_title: string; items: WorkItem[] };
 export type CalendarHoliday = { title: string; event_date: string; end_date: string | null; publicHoliday?: boolean };
 export type WorkDay = { date: string; kind: 'work' | 'weekend' | 'holiday'; label: string; loggable: boolean; publicHoliday: boolean; log?: WorkLog };
+
+export const WEEKDAY_OPTIONS: { value: number; label: string }[] = [
+  { value: 1, label: 'จ.' },
+  { value: 2, label: 'อ.' },
+  { value: 3, label: 'พ.' },
+  { value: 4, label: 'พฤ.' },
+  { value: 5, label: 'ศ.' },
+];
+
+export function isoWeekday(date: string): number {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return day === 0 ? 7 : day;
+}
 
 export function canUsePersonnelWorkReport(role: AppRole | null, observer = false) {
   return !observer && (role === 'teacher' || role === 'admin' || role === 'director');
@@ -37,6 +51,96 @@ export function validWorkItems(items: WorkItem[], scopes: string[]) {
 export function parseWorkItems(value: unknown): WorkItem[] {
   if (!Array.isArray(value) || value.some(i => !i || typeof i.scope !== 'string' || typeof i.detail !== 'string')) throw new Error('ข้อมูลรายการงานไม่ถูกต้อง');
   return value as WorkItem[];
+}
+export function parseRoutineItems(value: unknown): RoutineWorkItem[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error('ข้อมูลงานประจำไม่ถูกต้อง');
+  return value.map(item => {
+    if (!item || typeof item !== 'object') {
+      throw new Error('ข้อมูลงานประจำไม่ถูกต้อง');
+    }
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.scope !== 'string' || typeof rec.detail !== 'string' || !Array.isArray(rec.days)) {
+      throw new Error('ข้อมูลงานประจำไม่ถูกต้อง');
+    }
+    const days: number[] = Array.from(
+      new Set(
+        rec.days
+          .map((d: unknown) => Number(d))
+          .filter((d): d is number => Number.isInteger(d) && d >= 1 && d <= 5),
+      ),
+    ).sort((a, b) => a - b);
+    if (!days.length) throw new Error('งานประจำต้องระบุวันทำงาน จ.–ศ. อย่างน้อย 1 วัน');
+    return { scope: rec.scope, detail: rec.detail, days };
+  });
+}
+export function validRoutineItems(items: RoutineWorkItem[], scopes: string[]) {
+  return items.every(i =>
+    scopes.includes(i.scope) &&
+    i.detail.trim().length > 0 &&
+    Array.isArray(i.days) &&
+    i.days.length > 0 &&
+    i.days.every(d => Number.isInteger(d) && d >= 1 && d <= 5)
+  );
+}
+export function routineItemsForDate(routines: RoutineWorkItem[], date: string): WorkItem[] {
+  const dow = isoWeekday(date);
+  if (dow < 1 || dow > 5) return [];
+  return routines
+    .filter(r => r.days.includes(dow) && r.scope.trim() && r.detail.trim())
+    .map(r => ({ scope: r.scope.trim(), detail: r.detail.trim() }));
+}
+export function mergeWorkItems(existing: WorkItem[], additions: WorkItem[]): WorkItem[] {
+  const out = existing.map(i => ({ scope: i.scope, detail: i.detail }));
+  const seen = new Set(out.filter(i => i.detail.trim()).map(i => `${i.scope.trim()}\0${i.detail.trim()}`));
+  for (const add of additions) {
+    const scope = add.scope.trim();
+    const detail = add.detail.trim();
+    if (!scope || !detail) continue;
+    const key = `${scope}\0${detail}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ scope, detail });
+  }
+  return out;
+}
+export type RoutineFillPlan = {
+  creates: { date: string; items: WorkItem[] }[];
+  updates: { date: string; log: WorkLog; items: WorkItem[] }[];
+  skippedHolidays: number;
+  skippedLogged: number;
+  skippedNoRoutine: number;
+};
+export function planRoutineFill(
+  rows: WorkDay[],
+  routines: RoutineWorkItem[],
+  opts: { start: string; end: string; mode: 'empty_only' | 'append_missing' },
+): RoutineFillPlan {
+  const creates: RoutineFillPlan['creates'] = [];
+  const updates: RoutineFillPlan['updates'] = [];
+  let skippedHolidays = 0;
+  let skippedLogged = 0;
+  let skippedNoRoutine = 0;
+  for (const row of rows) {
+    if (row.date < opts.start || row.date > opts.end) continue;
+    if (row.kind === 'weekend') continue;
+    // Never auto-fill holidays (neither school holidays nor public holidays).
+    if (row.kind === 'holiday') { skippedHolidays++; continue; }
+    const matching = routineItemsForDate(routines, row.date);
+    if (!matching.length) { skippedNoRoutine++; continue; }
+    if (!row.log) {
+      creates.push({ date: row.date, items: matching });
+      continue;
+    }
+    if (opts.mode === 'empty_only') { skippedLogged++; continue; }
+    const merged = mergeWorkItems(row.log.items, matching);
+    if (merged.length > row.log.items.length) {
+      updates.push({ date: row.date, log: row.log, items: merged });
+    } else {
+      skippedLogged++;
+    }
+  }
+  return { creates, updates, skippedHolidays, skippedLogged, skippedNoRoutine };
 }
 export const escapeWorkHtml = (text: string) => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
 export const thaiWorkDate = (date: string) => new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'Asia/Bangkok' }).format(new Date(`${date}T00:00:00+07:00`));

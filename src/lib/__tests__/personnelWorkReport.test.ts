@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { buildWorkReportHtml, canUsePersonnelWorkReport, monthBounds, validWorkItems, workMonthRows } from '../personnelWorkReport';
+import {
+  buildWorkReportHtml,
+  canUsePersonnelWorkReport,
+  isoWeekday,
+  mergeWorkItems,
+  monthBounds,
+  parseRoutineItems,
+  planRoutineFill,
+  routineItemsForDate,
+  validRoutineItems,
+  validWorkItems,
+  workMonthRows,
+} from '../personnelWorkReport';
 describe('personnel work report rules', () => {
   it('staff only; excludes students, parents, alumni and observers', () => {
     for (const role of ['teacher', 'admin', 'director'] as const) expect(canUsePersonnelWorkReport(role)).toBe(true);
@@ -53,5 +65,94 @@ describe('personnel work report rules', () => {
     const rows = workMonthRows('2026-12', [{ title:'วันรัฐธรรมน้ญ', event_date:'2026-12-10', end_date:null, publicHoliday:true }], []);
     const html = buildWorkReportHtml(rows, { name:'นาย ทดสอบ', position:'ครู', school:'โรงเรียนทจ.', month:'2026-12' });
     expect(html).toContain('วันหยุดนักขัตฤกษ์ — วันรัฐธรรมน้ญ');
+  });
+  it('computes ISO weekday (Mon=1 .. Sun=7)', () => {
+    expect(isoWeekday('2027-01-04')).toBe(1);
+    expect(isoWeekday('2027-01-08')).toBe(5);
+    expect(isoWeekday('2027-01-09')).toBe(6);
+    expect(isoWeekday('2027-01-10')).toBe(7);
+  });
+  it('parses routine items strictly and filters invalid weekend days', () => {
+    expect(parseRoutineItems(null)).toEqual([]);
+    expect(parseRoutineItems([{ scope:'งานสอน', detail:'สอนประจำ', days:[5, 1, 1, 6, 7] }])).toEqual([
+      { scope:'งานสอน', detail:'สอนประจำ', days:[1, 5] },
+    ]);
+    expect(() => parseRoutineItems({})).toThrow();
+    expect(() => parseRoutineItems([{ scope:'งานสอน', detail:'x', days:[6, 7] }])).toThrow();
+    expect(() => parseRoutineItems([{ scope:123, detail:'x', days:[1] }])).toThrow();
+  });
+  it('validates routine items against template scopes and Mon-Fri days', () => {
+    expect(validRoutineItems([], ['งานสอน'])).toBe(true);
+    expect(validRoutineItems([{ scope:'งานสอน', detail:'สอน ม.1', days:[1, 3, 5] }], ['งานสอน'])).toBe(true);
+    expect(validRoutineItems([{ scope:'งานอื่น', detail:'สอน', days:[1] }], ['งานสอน'])).toBe(false);
+    expect(validRoutineItems([{ scope:'งานสอน', detail:'  ', days:[1] }], ['งานสอน'])).toBe(false);
+    expect(validRoutineItems([{ scope:'งานสอน', detail:'สอน', days:[] }], ['งานสอน'])).toBe(false);
+    expect(validRoutineItems([{ scope:'งานสอน', detail:'สอน', days:[6] }], ['งานสอน'])).toBe(false);
+    expect(validRoutineItems([{ scope:'งานสอน', detail:'สอน', days:[1.5] }], ['งานสอน'])).toBe(false);
+  });
+  it('returns routine items only for matching weekdays and merges without duplicates', () => {
+    const routines = [
+      { scope:'งานสอน', detail:'สอนประจำ', days:[1, 2, 3, 4, 5] },
+      { scope:'งานเวร', detail:'เวรหน้าเสาธง', days:[3] },
+    ];
+    expect(routineItemsForDate(routines, '2027-01-04')).toEqual([{ scope:'งานสอน', detail:'สอนประจำ' }]);
+    expect(routineItemsForDate(routines, '2027-01-06')).toEqual([
+      { scope:'งานสอน', detail:'สอนประจำ' },
+      { scope:'งานเวร', detail:'เวรหน้าเสาธง' },
+    ]);
+    expect(routineItemsForDate(routines, '2027-01-09')).toEqual([]);
+    const merged = mergeWorkItems(
+      [{ scope:'งานสอน', detail:'สอนประจำ ' }, { scope:'งานพิเศษ', detail:'ประชุมครู' }],
+      [{ scope:'งานสอน', detail:'สอนประจำ' }, { scope:'งานเวร', detail:'เวรหน้าเสาธง' }],
+    );
+    expect(merged).toEqual([
+      { scope:'งานสอน', detail:'สอนประจำ ' },
+      { scope:'งานพิเศษ', detail:'ประชุมครู' },
+      { scope:'งานเวร', detail:'เวรหน้าเสาธง' },
+    ]);
+  });
+  it('plans advance routine fill while skipping weekends, school holidays, and public holidays', () => {
+    // 2027-01-04 Mon .. 2027-01-10 Sun
+    const rows = workMonthRows('2027-01', [
+      { title:'วันหยุดโรงเรียน', event_date:'2027-01-05', end_date:null, publicHoliday:false },
+      { title:'วันหยุดนักขัตฤกษ์', event_date:'2027-01-06', end_date:null, publicHoliday:true },
+    ], [
+      {
+        id:'log-mon',
+        work_date:'2027-01-04',
+        template_id:'t1',
+        position_title:'ครู',
+        items:[{ scope:'งานพิเศษ', detail:'อบรมพิเศษ' }],
+      },
+      {
+        id:'log-fri',
+        work_date:'2027-01-08',
+        template_id:'t1',
+        position_title:'ครู',
+        items:[{ scope:'งานสอน', detail:'สอนประจำ' }],
+      },
+    ]);
+    const routines = [
+      { scope:'งานสอน', detail:'สอนประจำ', days:[1, 2, 3, 4, 5] },
+      { scope:'งานเวร', detail:'เวรวันพฤหัส', days:[4] },
+    ];
+    const emptyOnly = planRoutineFill(rows, routines, { start:'2027-01-04', end:'2027-01-10', mode:'empty_only' });
+    expect(emptyOnly.creates).toEqual([
+      { date:'2027-01-07', items:[{ scope:'งานสอน', detail:'สอนประจำ' }, { scope:'งานเวร', detail:'เวรวันพฤหัส' }] },
+    ]);
+    expect(emptyOnly.updates).toEqual([]);
+    expect(emptyOnly.skippedHolidays).toBe(2);
+    expect(emptyOnly.skippedLogged).toBe(2);
+
+    const appendMissing = planRoutineFill(rows, routines, { start:'2027-01-04', end:'2027-01-10', mode:'append_missing' });
+    expect(appendMissing.creates.map(c => c.date)).toEqual(['2027-01-07']);
+    expect(appendMissing.updates).toHaveLength(1);
+    expect(appendMissing.updates[0].date).toBe('2027-01-04');
+    expect(appendMissing.updates[0].items).toEqual([
+      { scope:'งานพิเศษ', detail:'อบรมพิเศษ' },
+      { scope:'งานสอน', detail:'สอนประจำ' },
+    ]);
+    expect(appendMissing.skippedHolidays).toBe(2);
+    expect(appendMissing.skippedLogged).toBe(1); // Friday already had the exact routine item
   });
 });
