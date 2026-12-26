@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,14 @@ import { notify } from "@/lib/notify";
 import { saveErrorMessage } from "@/lib/saveError";
 import { writeTaskJson } from "@/lib/taskJsonWrite";
 import { fetchAllRows } from "@/lib/fetchAllRows";
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((k) => record[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(record[k])}`).join(",")}}`;
+}
 
 export type HistoryEntry = {
   at: string;
@@ -341,10 +349,10 @@ export function TeacherGradingPanel({
     enabled: !!classroomId,
     queryFn: async () => {
       if (!classroomId) return [];
-      return fetchAllRows(() => supabase.from("students")
+      return fetchAllRows((from, to) => supabase.from("students")
         .select("id,prefix,first_name,last_name,student_code,auth_user_id")
         .eq("classroom_id", classroomId).eq("status", "active")
-        .order("student_code", { ascending: true }).order("id"));
+        .order("student_code", { ascending: true }).order("id").range(from, to));
     },
   });
   const students = studentsQuery.data || [];
@@ -354,7 +362,7 @@ export function TeacherGradingPanel({
       const latest = current as unknown as SubmissionsMap;
       const cur = latest[studentId];
       if (!cur) throw new Error("นักเรียนยังไม่ได้ส่งงาน");
-      if (JSON.stringify(cur) !== JSON.stringify(submissions?.[studentId])) {
+      if (canonicalJson(cur) !== canonicalJson(submissions?.[studentId])) {
         throw new Error("งานนักเรียนมีการเปลี่ยนแปลง กรุณาโหลดใหม่ก่อนตรวจ");
       }
       const action = historyAction || (patch.status === "graded" ? "graded"
@@ -424,11 +432,13 @@ export function TeacherGradingPanel({
   const notSubmitted = students.filter((s: any) => !submissions?.[s.id]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Auto-select the first submitted student when list becomes available
-  if (!selectedId && submitted[0]) {
-    // safe: this triggers only when submitted.length flips to >=1
-    queueMicrotask(() => setSelectedId(submitted[0].id));
-  }
+  const firstSubmittedId = submitted[0]?.id ?? null;
+  const selectedStillSubmitted = !!selectedId && submitted.some((s: any) => s.id === selectedId);
+  useEffect(() => {
+    if (!selectedStillSubmitted && firstSubmittedId) {
+      setSelectedId(firstSubmittedId);
+    }
+  }, [selectedStillSubmitted, firstSubmittedId]);
   const selectedStudent = submitted.find((s: any) => s.id === selectedId) || null;
   const selectedSub = selectedStudent ? submissions[selectedStudent.id] : null;
 

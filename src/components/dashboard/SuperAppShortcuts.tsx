@@ -4,8 +4,11 @@ import * as LucideIcons from "lucide-react";
 import { Network } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useUserRole } from "@/hooks/useUserRole";
+import { useModuleToggles } from "@/hooks/useModuleToggles";
+import { getModuleKeyForPath } from "@/lib/moduleRegistry";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 
 export type DashboardShortcut = {
@@ -35,11 +38,13 @@ function IconFor({ name, className }: { name?: string | null; className?: string
  */
 export default function SuperAppShortcuts({ alerts = 0, unframed = false, excludeUrls = [] }: { alerts?: number; unframed?: boolean; excludeUrls?: string[] }) {
   const { lang } = useLanguage();
-  const { role } = useUserRole();
+  const { role, loading: roleLoading } = useUserRole();
+  const { isModuleEnabled, isPending: modulesPending } = useModuleToggles();
   const navigate = useNavigate();
 
-  const { data: tiles = [] } = useQuery({
+  const { data: tiles = [], isPending: tilesPending } = useQuery({
     queryKey: ["dashboard_shortcuts", "active"],
+    enabled: !!role,
     queryFn: async (): Promise<DashboardShortcut[]> => {
       const { data } = await supabase
         .from("dashboard_shortcuts")
@@ -51,9 +56,27 @@ export default function SuperAppShortcuts({ alerts = 0, unframed = false, exclud
     staleTime: 60_000,
   });
 
-  const visible = tiles.filter((t) =>
-    !excludeUrls.includes(t.target_url) && (role ? t.visible_roles.includes(role) : t.visible_roles.length === 0 || t.visible_roles.includes("student")),
-  ).filter((t, index, all) => all.findIndex(other => other.target_url === t.target_url) === index);
+  if (roleLoading || (role && (modulesPending || tilesPending))) {
+    const skeleton = (
+      <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-7 gap-3 sm:gap-4" aria-busy="true">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="flex flex-col items-center gap-1.5 p-1">
+            <Skeleton className="w-14 h-14 sm:w-16 sm:h-16 rounded-[22px]" />
+            <Skeleton className="h-3 w-12" />
+          </div>
+        ))}
+      </div>
+    );
+    return unframed ? skeleton : <Card className="border border-border/50 shadow-elevated rounded-2xl p-3 sm:p-4">{skeleton}</Card>;
+  }
+
+  const visible = role
+    ? tiles
+        .filter((t) => !excludeUrls.includes(t.target_url))
+        .filter((t) => Array.isArray(t.visible_roles) && t.visible_roles.includes(role))
+        .filter((t) => /^https?:\/\//i.test(t.target_url) || isModuleEnabled(getModuleKeyForPath(t.target_url)))
+        .filter((t, index, all) => all.findIndex((other) => other.target_url === t.target_url) === index)
+    : [];
 
   const handleClick = (t: DashboardShortcut) => {
     if (t.open_in_new_tab || /^https?:\/\//i.test(t.target_url)) {

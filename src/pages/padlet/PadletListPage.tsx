@@ -32,8 +32,8 @@ const BG_OPTIONS = [
 export default function PadletListPage() {
   const navigate = useNavigate();
   const { user } = useAuthSession();
-  const { role, isTeacher, isAdmin, isDirector } = useUserRole();
-  const canCreate = isTeacher || isAdmin || isDirector;
+  const { role, isTeacher, isAdmin, isDirector, isObserver } = useUserRole();
+  const canCreate = (isTeacher || isAdmin || isDirector) && !isObserver;
 
   const [boards, setBoards] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,6 +82,7 @@ export default function PadletListPage() {
   }, []);
 
   const create = async () => {
+    if (!canCreate) return;
     if (saving || uploadingCover) return;
     if (!title.trim()) { toast.error("กรุณาตั้งชื่อกระดาน"); return; }
     if (!user) return;
@@ -110,6 +111,7 @@ export default function PadletListPage() {
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const del = async (id: string) => {
+    if (isObserver) return;
     const ok = await swal.confirm({ title: "ยืนยันการลบ?", text: "ลบกระดานนี้? โน้ตทั้งหมดจะหายไปด้วย", danger: true });
     if (!ok) return;
     if (deletingId) return;
@@ -210,7 +212,7 @@ export default function PadletListPage() {
                       <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => copyLink(b)} title="คัดลอกลิงก์">
                         <Link2 className="w-3.5 h-3.5" />
                       </Button>
-                      {(mine || isAdmin || isDirector) && (
+                      {(mine || isAdmin || isDirector) && !isObserver && (
                         <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive" disabled={deletingId === b.id} onClick={() => del(b.id)} title="ลบ">
                           <Trash2 className="w-3.5 h-3.5" />
                         </Button>

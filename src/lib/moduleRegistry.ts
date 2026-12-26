@@ -97,6 +97,8 @@ export const MODULES: ModuleDef[] = [
   { key: "observation", label: "สังเกตการสอน / ศน.", labelEn: "Observation", desc: "บัญชีผู้สังเกตการณ์และสังเกตการสอน", group: "general", urlPrefixes: ["/dashboard/admin/observation", "/dashboard/admin/observation-sessions"] },
 
   // บุคลากร (HR)
+  { key: "hr_personnel", label: "ทะเบียนบุคลากร", labelEn: "Personnel", desc: "ทะเบียนประวัติบุคลากร", group: "hr", urlPrefixes: ["/dashboard/hr/personnel"] },
+  { key: "hr_org_chart", label: "โครงสร้างองค์กร", labelEn: "Org Chart", desc: "แผนผังโครงสร้างการบริหารโรงเรียน", group: "hr", urlPrefixes: ["/dashboard/hr/org-chart"] },
   { key: "hr_attendance", label: "การมาทำงานครู", labelEn: "Staff Attendance", desc: "สรุปการมาปฏิบัติงานของบุคลากร", group: "hr", urlPrefixes: ["/dashboard/hr/attendance-dashboard"] },
   { key: "time_clock", label: "ลงเวลาทำงาน", labelEn: "Time Clock", desc: "บันทึกเวลาเข้า-ออกงาน", group: "hr", urlPrefixes: ["/dashboard/hr/time-clock"] },
   { key: "daily_work_log", label: "รายงานการปฏิบัติหน้าที่", labelEn: "Daily Work Reports", desc: "ขอบเขตงานส่วนตัว บันทึกรายวันและรายงานรายเดือน", group: "hr", urlPrefixes: ["/dashboard/hr/daily-work-log"] },
@@ -106,12 +108,22 @@ export const MODULES: ModuleDef[] = [
   { key: "disc", label: "DISC", labelEn: "DISC", desc: "ประเมินบุคลิกภาพแบบ DISC", group: "hr", urlPrefixes: ["/dashboard/hr/assessment"] },
   { key: "staff_leave", label: "ใบลาบุคลากร", labelEn: "Staff Leave", desc: "ยื่นและอนุมัติใบลาบุคลากร", group: "hr", urlPrefixes: ["/dashboard/hr/leave", "/dashboard/hr/leave-balance"] },
   { key: "substitute", label: "สอนแทน", labelEn: "Substitute", desc: "มอบหมายและติดตามการสอนแทน", group: "hr", urlPrefixes: ["/dashboard/hr/substitute"] },
+  { key: "teacher_credentials", label: "บัญชีเข้าสู่ระบบครู", labelEn: "Teacher Credentials", desc: "จัดการบัญชีและรหัสผ่านครู", group: "hr", urlPrefixes: ["/dashboard/admin/teacher-credentials"] },
+  { key: "hub_hr", label: "ศูนย์งานบุคลากร (HR)", labelEn: "HR Hub", desc: "หน้ารวมงานบุคลากร โครงสร้าง การลา และเงินเดือน", group: "hr", urlPrefixes: ["/dashboard/hub/hr"] },
+
+  // ศูนย์รวม (Hubs)
+  { key: "hub_documents", label: "ศูนย์งานสารบรรณและประกาศ", labelEn: "Documents Hub", desc: "หน้ารวมข่าว หนังสือราชการ E-Form และแจ้งเหตุฉุกเฉิน", group: "general", urlPrefixes: ["/dashboard/hub/documents"] },
+  { key: "hub_finance", label: "ศูนย์งานการเงินและพัสดุ", labelEn: "Finance Hub", desc: "หน้ารวมงบประมาณ จัดซื้อ พัสดุ เงินอุดหนุน และโครงการ", group: "finance", urlPrefixes: ["/dashboard/hub/finance"] },
 
   // การเชื่อมต่อและเครื่องมือ
   { key: "cms", label: "เว็บไซต์ (CMS)", labelEn: "Website CMS", desc: "จัดการเนื้อหาเว็บไซต์โรงเรียน", group: "integrations", urlPrefixes: ["/dashboard/admin/cms"] },
+  { key: "school_info", label: "ข้อมูลพื้นฐานโรงเรียน (CMS)", labelEn: "School Info CMS", desc: "จัดการประวัติ วิสัยทัศน์ และข้อมูลติดต่อโรงเรียน", group: "integrations", urlPrefixes: ["/dashboard/admin/school-info"] },
+  { key: "system_settings", label: "ตั้งค่าระบบ & Cloud", labelEn: "System Settings", desc: "การตั้งค่าระบบและบริการ Cloud", group: "integrations", urlPrefixes: ["/dashboard/admin/system-settings"] },
+  { key: "dashboard_shortcuts", label: "ปุ่มลัด Dashboard", labelEn: "Dashboard Shortcuts", desc: "จัดการปุ่มลัดบนหน้าแรก Dashboard", group: "integrations", urlPrefixes: ["/dashboard/admin/dashboard-shortcuts"] },
+  { key: "hub_communications", label: "ศูนย์ช่องทางการแจ้งเตือน", labelEn: "Communications Hub", desc: "หน้ารวม Google Chat, LINE OA และ Social Wall", group: "integrations", urlPrefixes: ["/dashboard/hub/communications"] },
+  { key: "hub_admin_reports", label: "ศูนย์ระบบและรายงานผู้ดูแล", labelEn: "Admin Reports Hub", desc: "หน้ารวมอัปเดต Audit Log ผลสอบ และมาตรฐาน สมศ.", group: "integrations", urlPrefixes: ["/dashboard/hub/admin-reports"] },
   { key: "line", label: "LINE OA", labelEn: "LINE OA", desc: "แจ้งเตือน/แชทบอทผ่าน LINE OA", group: "integrations", urlPrefixes: ["/dashboard/admin/line-settings"] },
   { key: "google_chat", label: "Google Chat", labelEn: "Google Chat", desc: "Webhook แจ้งเตือน Google Chat", group: "integrations", urlPrefixes: ["/dashboard/admin/webhooks"] },
-  { key: "analytics", label: "วิเคราะห์ข้อมูล", labelEn: "Analytics", desc: "วิเคราะห์ข้อมูลภาพรวมโรงเรียน", group: "integrations", urlPrefixes: ["/dashboard/admin/analytics"] },
   { key: "audit_log", label: "Audit Log", labelEn: "Audit Log", desc: "บันทึกการใช้งานระบบ", group: "integrations", urlPrefixes: ["/dashboard/admin/audit-log"] },
   { key: "system_health", label: "สุขภาพระบบ", labelEn: "System Health", desc: "สถานะ AI, ผู้ใช้ออนไลน์, error logs", group: "integrations", urlPrefixes: ["/dashboard/admin/system-health"] },
   { key: "role_troubleshoot", label: "ตรวจสิทธิ์ตาราง", labelEn: "Role Troubleshoot", desc: "ทดสอบว่า role ปัจจุบันอ่านแต่ละตารางได้หรือไม่", group: "integrations", urlPrefixes: ["/dashboard/admin/role-troubleshoot"] },

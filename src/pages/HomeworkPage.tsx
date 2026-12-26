@@ -31,6 +31,7 @@ import { StudentSubmissionPanel, TeacherGradingPanel, type SubmissionsMap } from
 import { type Attachment } from "@/lib/homeworkStorage";
 import { saveErrorMessage } from "@/lib/saveError";
 import { familyHomeworkStatus, familyHomeworkScore, familyHomeworkLabels, matchesFamilyHomework, type FamilyHomeworkFilter } from "@/lib/homeworkFamilyStatus";
+import { todayBangkok } from "@/lib/dateBE";
 
 function TeacherAttachmentsList({ items }: { items: Attachment[] }) {
   if (!items || items.length === 0) return null;
@@ -45,79 +46,83 @@ function TeacherAttachmentsList({ items }: { items: Attachment[] }) {
 }
 
 const HomeworkPage = () => {
-  const { role, userId, isTeacher, isStudent, isParent, isAdmin, isDirector } = useUserRole();
+  const { role, userId, isTeacher, isStudent, isParent, isAdmin, isDirector, isObserver } = useUserRole();
   const qc = useQueryClient();
   const calendar = useAcademicYear();
   const selectionTerm = { academicYear: calendar.currentAcademicYear, semester: calendar.currentSemester };
   const [searchParams, setSearchParams] = useSearchParams();
-  const canCreate = isTeacher || isAdmin || isDirector;
+  const canCreate = !isObserver && (isTeacher || isAdmin || isDirector);
   const isStudentLike = isStudent || isParent; // parent views child's homework
 
   // Resolve current name (for replies attribution)
-  const { data: me } = useQuery({
+  const { data: me, error: meError, refetch: retryMe } = useQuery({
     queryKey: ["hw-me", userId],
     enabled: !!userId,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("profiles")
         .select("first_name,last_name,student_code,employee_code")
         .eq("id", userId ?? "")
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
 
   // Parent: resolve linked children (returns student rows with classroom_id)
-  const { children: parentChildren, error: childrenError, refetch: retryChildren } = useParentChildren();
+  const { children: parentChildren, isLoading: childrenLoading, error: childrenError, refetch: retryChildren } = useParentChildren();
   const [selectedChildId, setSelectedChildId] = useState("");
   const selectedChild = parentChildren.find(child => child.id === selectedChildId) ?? parentChildren[0];
   const [familyFilter, setFamilyFilter] = useState<FamilyHomeworkFilter>("all");
 
   // Student: resolve student record by auth_user_id (primary) → student_code (fallback)
-  const { data: studentRow } = useQuery({
+  const { data: studentRow, isLoading: studentRowLoading, error: studentRowError, refetch: retryStudentRow } = useQuery({
     queryKey: ["hw-student-row", userId, me?.student_code, isParent, selectedChild?.id],
-    enabled: isStudentLike && !!userId,
+    enabled: isStudentLike && !!userId && (!isParent || !childrenLoading),
     queryFn: async () => {
-      // Parent: pick the first linked child (homework currently shows a single context)
+      // Parent: pick the selected linked child
       if (isParent) {
-        return selectedChild ? { id: selectedChild.id, classroom_id: selectedChild.classroom_id } : null;
+        return selectedChild ? { id: selectedChild.id, classroom_id: selectedChild.classroom_id, auth_user_id: userId, _linkedByFallback: false } : null;
       }
       // Student: try auth_user_id first
       const { data: byAuth, error: authStudentError } = await supabase
         .from("students")
-        .select("id,classroom_id")
+        .select("id,classroom_id,auth_user_id")
         .eq("auth_user_id", userId ?? "")
         .maybeSingle();
       if (authStudentError) throw authStudentError;
-      if (byAuth) return byAuth;
+      if (byAuth) return { ...byAuth, _linkedByFallback: false };
       // Fallback: by student_code
       if (me?.student_code) {
         const { data, error } = await supabase
           .from("students")
-          .select("id,classroom_id")
+          .select("id,classroom_id,auth_user_id")
           .eq("student_code", me.student_code)
           .maybeSingle();
         if (error) throw error;
-        return data;
+        return data ? { ...data, _linkedByFallback: true } : null;
       }
       return null;
     },
   });
+  const studentNeedsAuthLink = isStudent && !!studentRow && studentRow.auth_user_id !== userId;
 
   // Teacher: resolve personnel.id then their subjects/classrooms via teacher_assignments
-  const { data: personnelRow } = useQuery({
+  const { data: personnelRow, error: personnelError, refetch: retryPersonnel } = useQuery({
     queryKey: ["hw-personnel", userId, me?.employee_code],
     enabled: canCreate && !!userId,
     queryFn: async () => {
-      const { data: byUser } = await supabase.from("personnel").select("id,prefix,first_name,last_name").eq("user_id", userId ?? "").maybeSingle();
+      const { data: byUser, error: byUserError } = await supabase.from("personnel").select("id,prefix,first_name,last_name").eq("user_id", userId ?? "").maybeSingle();
+      if (byUserError) throw byUserError;
       if (byUser) return byUser;
 
       if (me?.employee_code) {
-        const { data: byCode } = await supabase
+        const { data: byCode, error: byCodeError } = await supabase
           .from("personnel")
           .select("id,prefix,first_name,last_name")
           .eq("employee_code", me.employee_code)
           .maybeSingle();
+        if (byCodeError) throw byCodeError;
         if (byCode) return byCode;
       }
 
@@ -167,17 +172,19 @@ const HomeworkPage = () => {
       // 4a) Homeroom classrooms — allow homeroom teacher to assign homework
       //     for their advisory class even without teacher_assignments rows.
       if (personnelRow?.id) {
-        const { data: hrRooms } = await supabase
+        const { data: hrRooms, error: hrError } = await supabase
           .from("classrooms")
           .select("id,name,grade_level,homeroom_teacher_id,homeroom_teacher_2_id,homeroom_teachers")
           .or(
             `homeroom_teacher_id.eq.${personnelRow.id},homeroom_teacher_2_id.eq.${personnelRow.id},homeroom_teachers.cs.{${personnelRow.id}}`,
           );
+        if (hrError) throw hrError;
         if (hrRooms && hrRooms.length > 0) {
           const grades = Array.from(new Set(hrRooms.map((r: any) => r.grade_level).filter(Boolean)));
-          const { data: subs } = grades.length
+          const { data: subs, error: subsError } = grades.length
             ? await supabase.from("subjects").select("id,name_th,code,grade_level,semester,academic_year").in("grade_level", grades)
-            : { data: [] as any[] };
+            : { data: [] as any[], error: null };
+          if (subsError) throw subsError;
           hrRooms.forEach((r: any) => {
             (subs || [])
               .filter((s: any) => subjectInSelectionTerm(s, selectionTerm) && (!s.grade_level || s.grade_level === r.grade_level))
@@ -194,10 +201,12 @@ const HomeworkPage = () => {
       // 4b) Admin/Director fallback: allow selecting any subject/classroom.
       //     Capped to prevent an accidental 90k-row cartesian product.
       if (map.size === 0 && (role === "admin" || role === "director")) {
-        const [{ data: subs }, { data: rooms }] = await Promise.all([
+        const [{ data: subs, error: subsError }, { data: rooms, error: roomsError }] = await Promise.all([
           supabase.from("subjects").select("id,name_th,code,grade_level,semester,academic_year").order("code"),
           supabase.from("classrooms").select("id,name").order("name").limit(50),
         ]);
+        if (subsError) throw subsError;
+        if (roomsError) throw roomsError;
         (subs || []).filter((s: any) => subjectInSelectionTerm(s, selectionTerm)).forEach((s: any) => {
           (rooms || []).forEach((r: any) => {
             push({
@@ -264,11 +273,12 @@ const HomeworkPage = () => {
 
 
   // Homework list
-  const { data: list = [], isLoading, error: listError, refetch: retryList } = useQuery({
-    queryKey: ["homework-list", role, userId, studentRow?.classroom_id],
-    enabled: !!role && !!userId,
+  const waitingForStudent = isStudentLike && (studentRowLoading || (isParent && childrenLoading));
+  const { data: list = [], isLoading: listLoading, error: listError, refetch: retryList } = useQuery({
+    queryKey: ["homework-list", role, userId, studentRow?.classroom_id, studentRow?.id],
+    enabled: !!role && !!userId && !waitingForStudent,
     queryFn: async () => {
-      return fetchAllRows((from, to) => {
+      const rows = await fetchAllRows((from, to) => {
       let q = supabase
         .from("task_assignments")
         .select("id,title,description,due_date,assigned_date,subject_id,classroom_id,assigned_by,replies,attachments,submissions,status,max_score,subjects(name_th,code),classrooms(name)")
@@ -282,8 +292,27 @@ const HomeworkPage = () => {
       }
       return q;
       });
+      if (isStudentLike) {
+        const allowedIds = new Set(
+          isParent
+            ? (selectedChild?.id ? [selectedChild.id] : parentChildren.map((c) => c.id))
+            : (studentRow?.id ? [studentRow.id] : []),
+        );
+        return rows.map((hw: any) => {
+          const rawSubs = (hw.submissions && typeof hw.submissions === "object" ? hw.submissions : {}) as Record<string, any>;
+          const masked: Record<string, any> = {};
+          for (const id of allowedIds) {
+            if (Object.prototype.hasOwnProperty.call(rawSubs, id)) {
+              masked[id] = rawSubs[id];
+            }
+          }
+          return { ...hw, submissions: masked };
+        });
+      }
+      return rows;
     },
   });
+  const isLoading = waitingForStudent || listLoading;
 
   // Create dialog
   const [open, setOpen] = useState(false);
@@ -292,14 +321,15 @@ const HomeworkPage = () => {
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
-    if (!calendar.isReady || teacherAssignError) { toast.error("โหลดรายวิชาของภาคเรียนไม่สำเร็จ กรุณาลองใหม่"); return; }
+    if (!calendar.isReady) { toast.info("กำลังโหลดข้อมูลภาคเรียน กรุณารอสักครู่"); return; }
+    if (teacherAssignError) { toast.error("โหลดรายวิชาของภาคเรียนไม่สำเร็จ กรุณาลองใหม่"); return; }
     const a = teacherAssign.find((x: any) => `${x.subject_id}|${x.classroom_id}` === form.assignment_key);
     if (!form.title.trim() || !a) {
       toast.error("กรอกหัวข้อและเลือกวิชา/ห้อง");
       return;
     }
     const parsedMax = form.max_score.trim() === "" ? null : Number(form.max_score);
-    if (parsedMax !== null && (Number.isNaN(parsedMax) || parsedMax <= 0)) {
+    if (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax <= 0)) {
       toast.error("คะแนนเต็มต้องเป็นตัวเลขมากกว่า 0");
       return;
     }
@@ -324,12 +354,13 @@ const HomeworkPage = () => {
 
     // Notify all students in the classroom (in-app + push + LINE)
     try {
-      const { data: studs } = await supabase
+      const { data: studs, error: studsError } = await supabase
         .from("students")
         .select("auth_user_id")
         .eq("classroom_id", a.classroom_id)
         .eq("status", "active")
         .not("auth_user_id", "is", null);
+      if (studsError) throw studsError;
       const uids = (studs ?? []).map((s: any) => s.auth_user_id).filter(Boolean);
       if (uids.length > 0) {
         const subj = a.subjects?.name_th || a.subjects?.code || "วิชา";
@@ -345,7 +376,10 @@ const HomeworkPage = () => {
           channels: ["in_app", "push", "line"],
         });
       }
-    } catch (e) { console.warn("homework notify failed", e); }
+    } catch (e) {
+      console.warn("homework notify failed", e);
+      toast.warning("สร้างการบ้านแล้ว แต่ส่งแจ้งเตือนนักเรียนไม่สำเร็จ");
+    }
 
     setOpen(false);
     setForm({ title: "", description: "", due_date: "", assignment_key: "", max_score: "10" });
@@ -357,6 +391,7 @@ const HomeworkPage = () => {
   // ครู/ผู้ดูแลระบบ: รวมการบ้าน + ใบงาน (Liveworksheet) เป็นรายการเดียว เรียงงานรอตรวจขึ้นก่อน
   const teacherRows = useMemo<HomeworkRow[]>(() => {
     if (isStudentLike) return [];
+    const today = todayBangkok();
     const rows: HomeworkRow[] = [];
     (list || []).forEach((hw: any) => {
       const subs = (hw.submissions as SubmissionsMap) || {};
@@ -369,9 +404,9 @@ const HomeworkPage = () => {
         total: values.length,
         pending: values.filter((s: any) => s.status === "submitted").length,
         graded: values.filter((s: any) => s.status === "graded").length,
-        overdue: !!due && new Date(due) < new Date(),
+        overdue: !!due && due < today,
         raw: hw,
-        canEdit: isAdmin || isDirector || hw.assigned_by === userId,
+        canEdit: !isObserver && (isAdmin || isDirector || hw.assigned_by === userId),
       });
     });
     (richList || []).forEach((a: any) => {
@@ -381,9 +416,9 @@ const HomeworkPage = () => {
         key: `r-${a.id}`, kind: "rich", id: a.id, title: a.title || "(ไม่มีชื่อ)",
         subjectLabel: a.subjects?.name_th || a.subjects?.code || "", classLabel: a.classrooms?.name || "", due,
         total: submissions.filter(s => s.status !== "draft").length, pending: submissions.filter(s => s.status === "submitted").length, graded: submissions.filter(s => s.status === "graded").length,
-        overdue: !!due && new Date(due) < new Date(),
+        overdue: !!due && due < today,
         raw: a,
-        canEdit: isAdmin || isDirector || a.created_by === userId,
+        canEdit: !isObserver && (isAdmin || isDirector || a.created_by === userId),
       });
     });
     rows.sort((a, b) =>
@@ -391,7 +426,7 @@ const HomeworkPage = () => {
       || (Number(b.overdue) - Number(a.overdue))
       || (a.due || "9999-12-31").localeCompare(b.due || "9999-12-31"));
     return rows;
-  }, [list, richList, richSubmissions, isStudentLike, isAdmin, isDirector, userId]);
+  }, [list, richList, richSubmissions, isStudentLike, isObserver, isAdmin, isDirector, userId]);
 
   const teacherTotals = useMemo(() => ({
     pending: teacherRows.reduce((n, r) => n + r.pending, 0),
@@ -412,10 +447,18 @@ const HomeworkPage = () => {
     await qc.invalidateQueries({ queryKey: ["homework-list"] });
     await qc.refetchQueries({ queryKey: ["homework-list"] });
     await qc.invalidateQueries({ queryKey: ["hw-assignments"] });
+    await qc.invalidateQueries({ queryKey: ["hw-submissions"] });
   };
 
   const [rowFilter, setRowFilter] = useState<"all" | "pending" | "overdue">("all");
   const [toolsOpen, setToolsOpen] = useState(false);
+
+  const filteredRichList = useMemo(
+    () => (isStudentLike
+      ? richList.filter((a: any) => matchesFamilyHomework(familyFilter, richSubmissions.find(s => s.assignment_id === a.id)))
+      : richList),
+    [isStudentLike, richList, familyFilter, richSubmissions],
+  );
 
 
   return (
@@ -506,12 +549,17 @@ const HomeworkPage = () => {
       </div>
 
 
+      {studentNeedsAuthLink && (
+        <div role="alert" className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm text-foreground">
+          บัญชีนักเรียนนี้ยังไม่ถูกเชื่อมกับรหัสนักเรียน (auth_user_id) — คุณอาจดูรายการได้แต่จะส่งการบ้าน/ใบงานไม่ได้ กรุณาติดต่อครูประจำชั้นหรือผู้ดูแลระบบเพื่อเชื่อมบัญชี
+        </div>
+      )}
       {isParent && parentChildren.length > 1 && <Select value={selectedChild?.id || ""} onValueChange={id => { setSelectedChildId(id); setFamilyFilter("all"); }}><SelectTrigger className="w-full sm:w-80" aria-label="เลือกบุตรหลาน"><SelectValue /></SelectTrigger><SelectContent>{parentChildren.map(child => <SelectItem key={child.id} value={child.id}>{child.first_name} {child.last_name}</SelectItem>)}</SelectContent></Select>}
       {isStudentLike && <div className="flex flex-wrap gap-1" aria-label="สถานะการบ้าน">{(["all", "not_submitted", "submitted", "graded", "needs_revision"] as const).map(value => <Button key={value} size="sm" variant={familyFilter === value ? "secondary" : "ghost"} onClick={() => setFamilyFilter(value)}>{value === "all" ? "ทั้งหมด / ประวัติการส่ง" : familyHomeworkLabels[value]}</Button>)}</div>}
       {isLoading && <div className="text-center py-8 text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" /> กำลังโหลด...</div>}
 
       {!isLoading && (() => {
-        if (isStudentLike && !studentRow?.classroom_id) {
+        if (isStudentLike && !studentRowError && !childrenError && !studentRow?.classroom_id) {
           return (
             <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">
               {isParent
@@ -529,13 +577,13 @@ const HomeworkPage = () => {
             })
           : list;
 
-        if (filtered.length === 0 && richList.length === 0 && !richLoading) {
+        if (filtered.length === 0 && filteredRichList.length === 0 && !richLoading) {
           return (
             <Card><CardContent className="py-16 text-center text-muted-foreground">
               <BookOpen className="w-12 h-12 mx-auto mb-3 opacity-30" />
               {isStudentLike
-                ? (list.length === 0 ? "ยังไม่มีการบ้านสำหรับห้องของคุณ" : "ไม่มีการบ้านในสถานะที่เลือก")
-                : (isTeacher ? "คุณยังไม่ได้สั่งการบ้าน — กด \"สั่งการบ้าน\" เพื่อเริ่ม" : "ยังไม่มีการบ้าน")}
+                ? (list.length === 0 && richList.length === 0 ? "ยังไม่มีการบ้านสำหรับห้องของคุณ" : "ไม่มีการบ้านในสถานะที่เลือก")
+                : (canCreate && isTeacher ? "คุณยังไม่ได้สั่งการบ้าน — กด \"สั่งการบ้าน\" เพื่อเริ่ม" : "ยังไม่มีการบ้าน")}
             </CardContent></Card>
           );
         }
@@ -560,6 +608,7 @@ const HomeworkPage = () => {
             hw={hw}
             isStudentLike={isStudentLike}
             isParent={isParent}
+            isObserver={isObserver}
             isAdmin={isAdmin}
             isDirector={isDirector}
             isTeacher={isTeacher}
@@ -615,7 +664,7 @@ const HomeworkPage = () => {
 
             {visible.length === 0 ? (
               <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">
-                {rowFilter === "pending" ? "ไม่มีงานรอตรวจ 🎉" : rowFilter === "overdue" ? "ไม่มีงานเลยกำหนด" : "ยังไม่มีการบ้าน — กด \"ส่งการบ้าน\" เพื่อเริ่ม"}
+                {rowFilter === "pending" ? "ไม่มีงานรอตรวจ 🎉" : rowFilter === "overdue" ? "ไม่มีงานเลยกำหนด" : (canCreate ? "ยังไม่มีการบ้าน — กด \"สั่งการบ้าน\" เพื่อเริ่ม" : "ยังไม่มีการบ้าน")}
               </CardContent></Card>
             ) : (
               <div className="space-y-2">
@@ -623,6 +672,7 @@ const HomeworkPage = () => {
                   <HomeworkRowCard
                     key={row.key}
                     row={row}
+                    isObserver={isObserver}
                     onCheckRich={(id) => { setSubsAssignmentId(id); setSubsOpen(true); }}
                     onEditRich={(id) => { setRichEditingId(id); setRichOpen(true); }}
                     onDelete={handleDelete}
@@ -635,20 +685,29 @@ const HomeworkPage = () => {
       })()}
 
       {/* ===== Rich homework section ===== */}
-      {(richError || listError || richSubmissionsError || childrenError || teacherAssignError || calendar.error) && <div className="border-t pt-4 space-y-2"><p className="text-destructive">อ่านรายการการบ้านหรือการส่งใบงานไม่สำเร็จ</p><Button variant="outline" onClick={() => { retryRich(); retryList(); retryRichSubmissions(); retryChildren(); retryTeacherAssign(); }}>ลองใหม่</Button></div>}
-      {richList.length > 0 && isStudentLike && (
+      {(richError || listError || richSubmissionsError || childrenError || teacherAssignError || calendar.error || meError || studentRowError || personnelError) && (
+        <div className="border-t pt-4 space-y-2">
+          <p className="text-destructive">อ่านรายการการบ้านหรือการส่งใบงานไม่สำเร็จ</p>
+          <Button variant="outline" onClick={() => { retryMe(); retryStudentRow(); retryPersonnel(); retryRich(); retryList(); retryRichSubmissions(); retryChildren(); retryTeacherAssign(); }}>ลองใหม่</Button>
+        </div>
+      )}
+      {filteredRichList.length > 0 && isStudentLike && (
         <section className="space-y-2 border-t pt-5">
             <h2 className="text-base font-semibold flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-primary" /> ใบงาน / Liveworksheet ({richList.length})
+              <Sparkles className="w-4 h-4 text-primary" /> ใบงาน / Liveworksheet ({filteredRichList.length})
             </h2>
           <div className="space-y-2">
-            {richList.filter((a: any) => matchesFamilyHomework(familyFilter, richSubmissions.find(s => s.assignment_id === a.id))).map((a: any) => (
+            {filteredRichList.map((a: any) => {
+              const sub = richSubmissions.find(s => s.assignment_id === a.id);
+              const dueStr = a.due_date ? String(a.due_date).slice(0, 10) : null;
+              return (
               <Card key={a.id} data-notif-id={a.id} className="overflow-hidden border-border/60 scroll-mt-24">
-                <div className={`h-1 ${richSubmissions.find(s => s.assignment_id === a.id)?.status === "graded" ? "bg-success/70" : "bg-primary/40"}`} />
-                <CardHeader className="pb-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><CardTitle className="text-lg break-words">{a.title}</CardTitle><CardDescription className="flex flex-wrap gap-2 items-center mt-2"><Badge variant="outline"><Sparkles className="h-3 w-3 mr-1" />ใบงานออนไลน์</Badge>{a.subjects?.name_th && <span>{a.subjects.name_th}</span>}{a.classrooms?.name && <Badge variant="outline">{a.classrooms.name}</Badge>}</CardDescription></div><Badge variant="secondary">{({ draft: "บันทึกร่าง", submitted: "ส่งแล้ว · รอตรวจ", graded: "ตรวจแล้ว", needs_revision: "แก้ไขแล้วส่งใหม่" } as Record<string, string>)[richSubmissions.find(s => s.assignment_id === a.id)?.status] || "ยังไม่ได้ส่ง"}</Badge></div></CardHeader>
-                <CardContent className="space-y-3"><div className="flex gap-3 flex-wrap text-sm text-muted-foreground">{a.due_date && <span className="flex gap-1 items-center"><CalendarDays className="h-4 w-4" />กำหนดส่ง {new Date(a.due_date).toLocaleDateString("th-TH")}</span>}<span>{(a.pdf_path ? a.worksheet_fields || [] : a.answer_fields || []).length} ช่องตอบ</span>{a.total_score !== null && <span>เต็ม {a.total_score} คะแนน</span>}{richSubmissions.find(s => s.assignment_id === a.id)?.status === "graded" && familyHomeworkScore(richSubmissions.find(s => s.assignment_id === a.id)) != null && <span className="font-semibold text-success">คะแนนครู {familyHomeworkScore(richSubmissions.find(s => s.assignment_id === a.id))} คะแนน</span>}</div>{a.description && <p className="text-sm whitespace-pre-wrap">{a.description}</p>}{richSubmissions.find(s => s.assignment_id === a.id)?.feedback && <p className="text-sm border-l-2 border-primary pl-3">{richSubmissions.find(s => s.assignment_id === a.id)?.feedback}</p>}<div className="flex justify-end"><Button size="sm" variant={isParent ? "outline" : "default"} disabled={!studentRow?.id || !!richSubmissionsError} onClick={() => { setAnswerAssignmentId(a.id); setAnswerOpen(true); }}><FileEdit className="h-4 w-4 mr-1" />{isParent ? "ดูใบงานของลูก" : ["submitted", "graded"].includes(richSubmissions.find(s => s.assignment_id === a.id)?.status) ? "ดูงานที่ส่ง" : richSubmissions.find(s => s.assignment_id === a.id)?.status === "draft" ? "ทำต่อ" : "ทำใบงาน"}</Button></div></CardContent>
+                <div className={`h-1 ${sub?.status === "graded" ? "bg-success/70" : sub?.status === "needs_revision" ? "bg-warning/70" : sub?.status === "submitted" ? "bg-primary/60" : "bg-primary/40"}`} />
+                <CardHeader className="pb-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><CardTitle className="text-lg break-words">{a.title}</CardTitle><CardDescription className="flex flex-wrap gap-2 items-center mt-2"><Badge variant="outline"><Sparkles className="h-3 w-3 mr-1" />ใบงานออนไลน์</Badge>{a.subjects?.name_th && <span>{a.subjects.name_th}</span>}{a.classrooms?.name && <Badge variant="outline">{a.classrooms.name}</Badge>}</CardDescription></div><Badge variant="secondary">{({ draft: "บันทึกร่าง", submitted: "ส่งแล้ว · รอตรวจ", graded: "ตรวจแล้ว", needs_revision: "แก้ไขแล้วส่งใหม่" } as Record<string, string>)[sub?.status] || "ยังไม่ได้ส่ง"}</Badge></div></CardHeader>
+                <CardContent className="space-y-3"><div className="flex gap-3 flex-wrap text-sm text-muted-foreground">{dueStr && <span className="flex gap-1 items-center"><CalendarDays className="h-4 w-4" />กำหนดส่ง {new Date(`${dueStr}T00:00:00+07:00`).toLocaleDateString("th-TH")}</span>}<span>{(a.pdf_path ? a.worksheet_fields || [] : a.answer_fields || []).length} ช่องตอบ</span>{a.total_score !== null && <span>เต็ม {a.total_score} คะแนน</span>}{sub?.status === "graded" && familyHomeworkScore(sub) != null && <span className="font-semibold text-success">คะแนนครู {familyHomeworkScore(sub)} คะแนน</span>}</div>{a.description && <p className="text-sm whitespace-pre-wrap">{a.description}</p>}{sub?.feedback && <p className="text-sm border-l-2 border-primary pl-3">{sub.feedback}</p>}<div className="flex justify-end"><Button size="sm" variant={isParent ? "outline" : "default"} disabled={!studentRow?.id || !!richSubmissionsError} onClick={() => { setAnswerAssignmentId(a.id); setAnswerOpen(true); }}><FileEdit className="h-4 w-4 mr-1" />{isParent ? "ดูใบงานของลูก" : ["submitted", "graded"].includes(sub?.status) ? "ดูงานที่ส่ง" : sub?.status === "draft" ? "ทำต่อ" : "ทำใบงาน"}</Button></div></CardContent>
               </Card>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -663,29 +722,40 @@ const HomeworkPage = () => {
 // ================= Sub-components =================
 
 function HomeworkDetailCard({
-  hw, isStudentLike, isParent, isAdmin, isDirector, isTeacher, userId, studentRow, fullName, onDelete,
+  hw, isStudentLike, isParent, isObserver, isAdmin, isDirector, isTeacher, userId, studentRow, fullName, onDelete,
 }: {
-  hw: any; isStudentLike: boolean; isParent: boolean; isAdmin: boolean; isDirector: boolean; isTeacher: boolean;
+  hw: any; isStudentLike: boolean; isParent: boolean; isObserver: boolean; isAdmin: boolean; isDirector: boolean; isTeacher: boolean;
   userId: string | null; studentRow: any; fullName: string; onDelete: (hw: any) => void;
 }) {
   const subs = (hw.submissions as SubmissionsMap) || {};
   const mine = studentRow?.id ? subs[studentRow.id] : null;
   const total = Object.keys(subs).length;
   const pending = Object.values(subs).filter((s: any) => s.status === "submitted").length;
-  const due = hw.due_date ? new Date(hw.due_date) : null;
-  const overdue = due && due < new Date();
+  const dueStr = hw.due_date ? String(hw.due_date).slice(0, 10) : null;
+  const due = dueStr ? new Date(`${dueStr}T00:00:00+07:00`) : null;
+  const rawOverdue = !!dueStr && dueStr < todayBangkok();
+  const myStatus = familyHomeworkStatus(mine);
+  const overdue = isStudentLike
+    ? rawOverdue && myStatus !== "submitted" && myStatus !== "graded"
+    : rawOverdue;
   const graded = Object.values(subs).filter((s: any) => s.status === "graded").length;
   const needsRevision = Object.values(subs).filter((s: any) => s.status === "needs_revision").length;
+  const topBarClass = isStudentLike
+    ? (myStatus === "graded" ? "bg-success/70"
+      : myStatus === "submitted" ? "bg-primary/60"
+      : myStatus === "needs_revision" ? "bg-warning/70"
+      : overdue ? "bg-destructive/70"
+      : "bg-primary/40")
+    : (overdue ? "bg-destructive/70"
+      : pending > 0 ? "bg-warning/70"
+      : graded > 0 && graded === total ? "bg-success/70"
+      : "bg-primary/40");
+  const canEditCard = !isObserver && (isAdmin || isDirector || hw.assigned_by === userId);
   
   return (
     <Card data-notif-id={hw.id} className="border-border/60 hover:shadow-elevated transition-all overflow-hidden group scroll-mt-24">
       {/* Status bar on top */}
-      <div className={`h-1 w-full ${
-        overdue ? "bg-destructive/70"
-        : pending > 0 ? "bg-warning/70"
-        : graded > 0 && graded === total ? "bg-success/70"
-        : "bg-primary/40"
-      }`} />
+      <div className={`h-1 w-full ${topBarClass}`} />
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0 flex-1">
@@ -706,9 +776,9 @@ function HomeworkDetailCard({
             </CardDescription>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {isStudentLike && <Badge variant="outline" className={familyHomeworkStatus(mine) === "graded" ? "border-success/40 text-success" : familyHomeworkStatus(mine) === "not_submitted" ? "border-warning/40 text-warning" : "border-primary/40 text-primary"}>{familyHomeworkLabels[familyHomeworkStatus(mine)]}</Badge>}
-            {(isAdmin || isDirector || hw.assigned_by === userId) && <EditHomeworkButton hw={hw} />}
-            {(isAdmin || isDirector || hw.assigned_by === userId) && (
+            {isStudentLike && <Badge variant="outline" className={myStatus === "graded" ? "border-success/40 text-success" : myStatus === "not_submitted" ? "border-warning/40 text-warning" : "border-primary/40 text-primary"}>{familyHomeworkLabels[myStatus]}</Badge>}
+            {canEditCard && <EditHomeworkButton hw={hw} />}
+            {canEditCard && (
               <Button variant="ghost" size="sm" onClick={() => onDelete(hw)} className="text-destructive hover:text-destructive hover:bg-destructive/10">
                 <Trash2 className="w-4 h-4 mr-1" /> ลบ
               </Button>
@@ -740,7 +810,7 @@ function HomeworkDetailCard({
               <div className="text-xl font-bold text-emerald-700 tabular-nums leading-tight">{graded}</div>
             </div>
             {needsRevision > 0 && (
-              <div className="col-span-3 rounded-xl bg-rose-50 border border-rose-100 px-3 py-2 flex items-center justify-between">
+              <div className="sm:col-span-3 rounded-xl bg-rose-50 border border-rose-100 px-3 py-2 flex items-center justify-between">
                 <span className="text-xs font-semibold text-rose-700">ให้แก้ไข {needsRevision} คน</span>
               </div>
             )}
@@ -781,8 +851,8 @@ function FilterChip({ label, value, active, onClick }: { label: string; value: n
   );
 }
 
-function HomeworkRowCard({ row, onCheckRich, onEditRich, onDelete }: {
-  row: HomeworkRow; onCheckRich: (id: string) => void; onEditRich: (id: string) => void; onDelete: (hw: any) => void;
+function HomeworkRowCard({ row, isObserver, onCheckRich, onEditRich, onDelete }: {
+  row: HomeworkRow; isObserver: boolean; onCheckRich: (id: string) => void; onEditRich: (id: string) => void; onDelete: (hw: any) => void;
 }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5 flex items-center gap-3 flex-wrap sm:flex-nowrap hover:shadow-elevated transition-shadow">
@@ -796,7 +866,7 @@ function HomeworkRowCard({ row, onCheckRich, onEditRich, onDelete }: {
           {row.classLabel && <span>· ห้อง {row.classLabel}</span>}
           {row.due && (
             <span className={row.overdue ? "text-destructive font-medium" : ""}>
-              · กำหนดส่ง {new Date(row.due).toLocaleDateString("th-TH")}{row.overdue ? " · เลยกำหนด" : ""}
+              · กำหนดส่ง {new Date(`${row.due}T00:00:00+07:00`).toLocaleDateString("th-TH")}{row.overdue ? " · เลยกำหนด" : ""}
             </span>
           )}
         </div>
@@ -811,13 +881,13 @@ function HomeworkRowCard({ row, onCheckRich, onEditRich, onDelete }: {
         {row.total === 0 && (
           <Badge variant="outline" className="text-muted-foreground">ยังไม่มีคนส่ง</Badge>
         )}
-        {row.kind === "task" ? (
+        {!isObserver && (row.kind === "task" ? (
           <GradeTaskDialog hw={row.raw} />
         ) : (
           <Button size="sm" variant="outline" className="gap-1" onClick={() => onCheckRich(row.id)}>
             <ClipboardList className="w-4 h-4" /> ตรวจ
           </Button>
-        )}
+        ))}
         {row.canEdit && row.kind === "task" && <EditHomeworkButton hw={row.raw} />}
         {row.canEdit && row.kind === "rich" && (
           <Button variant="ghost" size="icon" className="h-8 w-8" title="แก้ไขใบงาน" aria-label="แก้ไขใบงาน" onClick={() => onEditRich(row.id)}>
@@ -886,8 +956,21 @@ function EditHomeworkButton({ hw }: { hw: any }) {
   const [maxScore, setMaxScore] = useState<string>(hw.max_score != null ? String(hw.max_score) : "");
   const [attachments, setAttachments] = useState<Attachment[]>((hw.attachments as Attachment[]) || []);
 
+  useEffect(() => {
+    setTitle(hw.title || "");
+    setDescription(hw.description || "");
+    setDueDate(hw.due_date ? String(hw.due_date).slice(0, 10) : "");
+    setMaxScore(hw.max_score != null ? String(hw.max_score) : "");
+    setAttachments((hw.attachments as Attachment[]) || []);
+  }, [open, hw.id, hw.title, hw.description, hw.due_date, hw.max_score, hw.attachments]);
+
   const save = async () => {
     if (!title.trim()) { toast.error("กรอกหัวข้อ"); return; }
+    const parsedMax = maxScore.trim() === "" ? null : Number(maxScore);
+    if (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax <= 0)) {
+      toast.error("คะแนนเต็มต้องเป็นตัวเลขมากกว่า 0");
+      return;
+    }
     setSaving(true);
     const tid = toast.loading("กำลังบันทึก...");
     const { error } = await supabase
@@ -896,10 +979,12 @@ function EditHomeworkButton({ hw }: { hw: any }) {
         title: title.trim(),
         description: description.trim() || null,
         due_date: dueDate || null,
-        max_score: maxScore.trim() === "" ? null : Number(maxScore),
+        max_score: parsedMax,
         attachments: attachments as any,
       })
-      .eq("id", hw.id);
+      .eq("id", hw.id)
+      .select("id")
+      .single();
     toast.dismiss(tid);
     setSaving(false);
     if (error) { toast.error(saveErrorMessage(error)); return; }

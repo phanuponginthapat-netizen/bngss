@@ -9,9 +9,9 @@ import { areaUrl, buildWorkAreas, findWorkArea, visibleWorkAreas } from "@/lib/n
 export default function WorkAreaBreadcrumb() {
   const { pathname } = useLocation();
   const { lang } = useLanguage();
-  const { role } = useUserRole();
+  const { role, isObserver } = useUserRole();
   const { isModuleEnabled } = useModuleToggles();
-  const area = findWorkArea(visibleWorkAreas(buildWorkAreas(lang), role, isModuleEnabled), pathname);
+  const area = findWorkArea(visibleWorkAreas(buildWorkAreas(lang), role, isModuleEnabled, isObserver), pathname);
   if (!area || pathname === areaUrl(area.key)) return null;
   return <nav aria-label="กลับหน้าหลักฝ่าย" className="mb-4"><Button asChild variant="ghost" size="sm"><Link to={areaUrl(area.key)}><ChevronLeft />{area.label}</Link></Button></nav>;
 }

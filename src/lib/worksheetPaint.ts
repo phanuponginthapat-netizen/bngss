@@ -27,5 +27,12 @@ export function fillPaintRegion(data: Uint8ClampedArray, width: number, height: 
 }
 
 export function paintHexColor(hex: string, opacity = 100): PaintColor {
-  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), Math.round(opacity * 2.55)];
+  const normalized = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#000000";
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(opacity) ? opacity : 100));
+  return [
+    parseInt(normalized.slice(1, 3), 16),
+    parseInt(normalized.slice(3, 5), 16),
+    parseInt(normalized.slice(5, 7), 16),
+    Math.round(clamped * 2.55),
+  ];
 }

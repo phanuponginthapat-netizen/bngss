@@ -15,11 +15,11 @@ export default function FinanceHubPage() {
       subtitle="งบประมาณ จัดซื้อจัดจ้าง ทะเบียนทรัพย์สิน เงินอุดหนุน และโครงการฮับ — รวมในหน้าเดียว"
       icon={DollarSign}
       tabs={[
-        { key: "budget", label: "งบประมาณและบัญชี", icon: DollarSign, Component: BudgetAccountingPage },
-        { key: "procurement", label: "จัดซื้อจัดจ้าง", icon: ShoppingCart, Component: ProcurementPage },
-        { key: "assets", label: "ทะเบียนทรัพย์สิน", icon: Package, Component: AssetManagementPage },
-        { key: "subsidy", label: "เงินอุดหนุน", icon: Heart, Component: SubsidyPage },
-        { key: "projects", label: "โครงการฮับ", icon: ClipboardCheck, Component: HubProjectsPage },
+        { key: "budget", label: "งบประมาณและบัญชี", icon: DollarSign, Component: BudgetAccountingPage, roles: ["admin", "director", "teacher"], moduleKey: "budget" },
+        { key: "procurement", label: "จัดซื้อจัดจ้าง", icon: ShoppingCart, Component: ProcurementPage, roles: ["admin", "director"], moduleKey: "procurement" },
+        { key: "assets", label: "ทะเบียนทรัพย์สิน", icon: Package, Component: AssetManagementPage, roles: ["admin", "director"], moduleKey: "assets" },
+        { key: "subsidy", label: "เงินอุดหนุน", icon: Heart, Component: SubsidyPage, roles: ["admin", "director"], moduleKey: "subsidy" },
+        { key: "projects", label: "โครงการฮับ", icon: ClipboardCheck, Component: HubProjectsPage, roles: ["admin", "director", "teacher"], moduleKey: "projects" },
       ]}
     />
   );

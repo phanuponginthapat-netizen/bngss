@@ -497,9 +497,17 @@ const ScoreEntryTab = () => {
       if (Date.now() - last < 5 * 60_000) return;
       localStorage.setItem(LAST, String(Date.now()));
     } catch { /* ignore */ }
-    (supabase as any).rpc("mark_overdue_homework_columns").then(() => {
+    (supabase as any).rpc("mark_overdue_homework_columns").then(({ error }: { error: any }) => {
+      if (error) {
+        console.warn("mark_overdue_homework_columns failed", error);
+        try { localStorage.removeItem("pp5_mark_overdue_at"); } catch { /* ignore */ }
+        return;
+      }
       qc.invalidateQueries({ queryKey: ["student_column_scores"] });
-    }).catch(() => {});
+    }).catch((error: unknown) => {
+      console.warn("mark_overdue_homework_columns failed", error);
+      try { localStorage.removeItem("pp5_mark_overdue_at"); } catch { /* ignore */ }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

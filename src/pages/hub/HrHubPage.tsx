@@ -18,14 +18,14 @@ export default function HrHubPage() {
       subtitle="ทะเบียน · โครงสร้าง · เวลา · ลา · สอนแทน · ประเมิน · เงินเดือน · ID Plan — รวมในหน้าเดียว"
       icon={Users}
       tabs={[
-        { key: "personnel", label: "ทะเบียนบุคลากร (P-OBEC)", icon: Users, Component: PersonnelPage },
-        { key: "org", label: "โครงสร้างองค์กร", icon: Network, Component: OrgChartPage },
-        { key: "attendance", label: "สรุปการมาทำงาน", icon: BarChart3, Component: AttendanceDashboardPage },
-        { key: "leave", label: "ใบลาบุคลากร", icon: FileText, Component: StaffLeavePage },
-        { key: "substitute", label: "สอนแทน", icon: UserCog, Component: SubstitutePage },
-        { key: "evaluation", label: "ประเมิน วPA/DPA", icon: Star, Component: EvaluationPage },
-        { key: "salary", label: "เงินเดือน/สวัสดิการ", icon: Banknote, Component: SalaryPage },
-        { key: "id-plan", label: "ID Plan", icon: BookOpenCheck, Component: IdPlanPage },
+        { key: "personnel", label: "ทะเบียนบุคลากร (P-OBEC)", icon: Users, Component: PersonnelPage, roles: ["admin", "director"], moduleKey: "hr_personnel" },
+        { key: "org", label: "โครงสร้างองค์กร", icon: Network, Component: OrgChartPage, roles: ["admin", "director", "teacher"], moduleKey: "hr_org_chart" },
+        { key: "attendance", label: "สรุปการมาทำงาน", icon: BarChart3, Component: AttendanceDashboardPage, roles: ["admin", "director"], moduleKey: "hr_attendance" },
+        { key: "leave", label: "ใบลาบุคลากร", icon: FileText, Component: StaffLeavePage, roles: ["admin", "director", "teacher"], moduleKey: "staff_leave" },
+        { key: "substitute", label: "สอนแทน", icon: UserCog, Component: SubstitutePage, roles: ["admin", "director", "teacher"], moduleKey: "substitute" },
+        { key: "evaluation", label: "ประเมิน วPA/DPA", icon: Star, Component: EvaluationPage, roles: ["admin", "director", "teacher"], moduleKey: "dpa" },
+        { key: "salary", label: "เงินเดือน/สวัสดิการ", icon: Banknote, Component: SalaryPage, roles: ["admin", "director"], hideForObserver: true, moduleKey: "salary" },
+        { key: "id-plan", label: "ID Plan", icon: BookOpenCheck, Component: IdPlanPage, roles: ["admin", "director", "teacher"], moduleKey: "id_plan" },
       ]}
     />
   );

@@ -86,7 +86,8 @@ export function useHomeroomClassrooms() {
     if (isStudent) {
       return myStudent?.classroom_id ? [myStudent.classroom_id] : [];
     }
-    if (isTeacher && personnel) {
+    if (isTeacher) {
+      if (!personnel) return [];
       const candidates = [
         teacherFullName,
         `${personnel.first_name} ${personnel.last_name}`,
@@ -99,8 +100,9 @@ export function useHomeroomClassrooms() {
           // Primary: uuid match (authoritative)
           if (c.homeroom_teacher_id === personnel.id) return true;
           if (c.homeroom_teacher_2_id === personnel.id) return true;
+          if (Array.isArray(c.homeroom_teachers) && c.homeroom_teachers.includes(personnel.id)) return true;
           // Fallback: name match only when classroom has no uuid linked at all
-          if (!c.homeroom_teacher_id && !c.homeroom_teacher_2_id) {
+          if (!c.homeroom_teacher_id && !c.homeroom_teacher_2_id && !(Array.isArray(c.homeroom_teachers) && c.homeroom_teachers.length > 0)) {
             const a = thaiLoose(c.homeroom_teacher);
             const b = thaiLoose(c.homeroom_teacher_2);
             return candidates.some((cand) => cand && (cand === a || cand === b));
@@ -110,7 +112,7 @@ export function useHomeroomClassrooms() {
         .map((c: any) => c.id);
       return ids;
     }
-    return null;
+    return [];
   }, [isAdmin, isDirector, isStudent, isTeacher, teacherFullName, personnel, classrooms, myStudent]);
 
   const homeroomClassrooms = useMemo(() => {

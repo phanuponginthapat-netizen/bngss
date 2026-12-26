@@ -13,6 +13,7 @@ import {
   type Attachment,
 } from "@/lib/homeworkStorage";
 import { toast } from "sonner";
+import { swal } from "@/lib/swal";
 import OfficePreviewEditor from "./editors/OfficePreviewEditor";
 import MediaCaptureButtons from "./MediaCaptureButtons";
 
@@ -44,6 +45,9 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
   const fabricCanvasRef = useRef<any>(null);
   const fabricNsRef = useRef<any>(null);
   const pdfDocRef = useRef<any>(null);
+  const bgImageRef = useRef<any>(null);
+  const renderTaskRef = useRef<any>(null);
+  const renderSeqRef = useRef(0);
   const pageStatesRef = useRef<Record<number, any>>({});
   const pageRotationRef = useRef<Record<number, number>>({});
   const undoStackRef = useRef<any[]>([]);
@@ -82,10 +86,13 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
   useEffect(() => {
     if (!open || (!attachment && !blank)) return;
     let cancelled = false;
+    let objectUrl: string | null = null;
+    let pdfLoadingTask: any = null;
     setTool("select");
     setLoading(true);
     setPageNum(1);
     setPageCount(1);
+    bgImageRef.current = null;
     pageStatesRef.current = {};
     pageRotationRef.current = {};
     undoStackRef.current = [];
@@ -117,15 +124,18 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
         return;
       }
       const blob = await downloadHomeworkBlob(attachment.path);
+      if (cancelled) return;
 
       if (isImageMime(attachment.mime, attachment.name)) {
-        const url = URL.createObjectURL(blob);
-        const img = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
+        objectUrl = URL.createObjectURL(blob);
+        const img = await fabric.FabricImage.fromURL(objectUrl, { crossOrigin: "anonymous" });
+        if (cancelled) { URL.revokeObjectURL(objectUrl); objectUrl = null; return; }
         const scale = Math.min(getCanvasWidth() / img.width, 1);
         const w = img.width * scale, h = img.height * scale;
         canvas.setDimensions({ width: w, height: h });
         img.scale(scale);
         img.set({ originX: "left", originY: "top", selectable: false, evented: false, left: 0, top: 0, excludeFromExport: true });
+        bgImageRef.current = img;
         skipHistoryRef.current = true;
         canvas.add(img); canvas.sendObjectToBack(img);
         skipHistoryRef.current = false;
@@ -135,7 +145,11 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
         const workerUrl = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
         pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
         const buf = await blob.arrayBuffer();
-        const pdf = await pdfjs.getDocument({ data: buf }).promise;
+        if (cancelled) return;
+        const task = pdfjs.getDocument({ data: buf });
+        pdfLoadingTask = task;
+        const pdf = await task.promise;
+        if (cancelled) { try { task.destroy?.(); } catch {} return; }
         pdfDocRef.current = pdf;
         setPageCount(pdf.numPages);
         await renderPdfPage(1);
@@ -145,6 +159,7 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
       undoStackRef.current = [JSON.stringify(canvas.toJSON())];
       if (!cancelled) { setLoading(false); setCanvasReady(v => v + 1); }
     })().catch((e) => {
+      if (cancelled) return;
       console.error(e);
       toast.error("เปิดไฟล์ไม่สำเร็จ: " + (e?.message || e));
       setLoading(false);
@@ -152,9 +167,16 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
 
     return () => {
       cancelled = true;
+      renderSeqRef.current += 1;
+      try { renderTaskRef.current?.cancel?.(); } catch {}
+      renderTaskRef.current = null;
+      if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+      try { pdfDocRef.current?.destroy?.(); } catch {}
+      try { pdfLoadingTask?.destroy?.(); } catch {}
+      pdfDocRef.current = null;
+      bgImageRef.current = null;
       try { fabricCanvasRef.current?.dispose?.(); } catch {}
       fabricCanvasRef.current = null;
-      pdfDocRef.current = null;
       pageStatesRef.current = {};
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -238,8 +260,11 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
     const fabric = fabricNsRef.current;
     const pdf = pdfDocRef.current;
     if (!canvas || !pdf || !fabric) return;
+    const seq = ++renderSeqRef.current;
+    try { renderTaskRef.current?.cancel?.(); } catch {}
     const rotation = pageRotationRef.current[n] || 0;
     const page = await pdf.getPage(n);
+    if (seq !== renderSeqRef.current) return;
     const viewport = page.getViewport({ scale: 1, rotation });
     const scale = getCanvasWidth() / viewport.width;
     const scaled = page.getViewport({ scale, rotation });
@@ -247,7 +272,17 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
     tmp.width = scaled.width; tmp.height = scaled.height;
     const context = tmp.getContext("2d");
     if (!context) throw new Error("เปิดพื้นที่ใบงานไม่สำเร็จ");
-    await page.render({ canvasContext: context, viewport: scaled }).promise;
+    const task = page.render({ canvasContext: context, viewport: scaled });
+    renderTaskRef.current = task;
+    try {
+      await task.promise;
+    } catch (e: any) {
+      if (e?.name === "RenderingCancelledException" || seq !== renderSeqRef.current) return;
+      throw e;
+    } finally {
+      if (renderTaskRef.current === task) renderTaskRef.current = null;
+    }
+    if (seq !== renderSeqRef.current || !fabricCanvasRef.current) return;
     const dataUrl = tmp.toDataURL("image/png");
 
     skipHistoryRef.current = true;
@@ -255,11 +290,14 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
     canvas.backgroundColor = "#fff";
     canvas.setDimensions({ width: scaled.width, height: scaled.height });
     const img = await fabric.FabricImage.fromURL(dataUrl);
+    if (seq !== renderSeqRef.current || !fabricCanvasRef.current) return;
     img.set({ originX: "left", originY: "top", selectable: false, evented: false, left: 0, top: 0, excludeFromExport: true });
+    bgImageRef.current = img;
     canvas.add(img); canvas.sendObjectToBack(img);
     const state = pageStatesRef.current[n];
     if (state?.objects?.length) {
       const objs = await fabric.util.enlivenObjects(state.objects);
+      if (seq !== renderSeqRef.current || !fabricCanvasRef.current) return;
       objs.forEach((o: any) => { if (o.type?.toLowerCase().includes("text")) o.hiddenTextareaContainer = dialogRef.current; canvas.add(o); });
     }
     skipHistoryRef.current = false;
@@ -286,6 +324,14 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
       if (active) { active.rotate(((active.angle || 0) + 90) % 360); c.requestRenderAll(); pushHistory(); }
       return;
     }
+    const hasAnnotations = (fabricCanvasRef.current?.getObjects() || []).some((o: any) => !o.excludeFromExport);
+    if (hasAnnotations) {
+      const ok = await swal.confirm({
+        title: "หมุนหน้า PDF",
+        text: "การหมุนหน้านี้จะล้างเครื่องหมายและข้อความที่วาดไว้ในหน้านี้ ต้องการดำเนินการต่อหรือไม่?",
+      });
+      if (!ok) return;
+    }
     pageRotationRef.current[pageNum] = ((pageRotationRef.current[pageNum] || 0) + 90) % 360;
     delete pageStatesRef.current[pageNum];
     await renderPdfPage(pageNum);
@@ -298,6 +344,24 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
     canvas.discardActiveObject(); canvas.requestRenderAll();
   };
 
+  const restoreHistoryState = async (json: string) => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return;
+    skipHistoryRef.current = true;
+    await canvas.loadFromJSON(json);
+    canvas.backgroundColor = "#fff";
+    const bg = bgImageRef.current;
+    if (bg) {
+      if (!canvas.getObjects().includes(bg)) canvas.add(bg);
+      canvas.sendObjectToBack(bg);
+    }
+    canvas.getObjects().forEach((o: any) => {
+      if (o?.type?.toLowerCase?.().includes("text")) o.hiddenTextareaContainer = dialogRef.current;
+    });
+    canvas.requestRenderAll();
+    skipHistoryRef.current = false;
+  };
+
   const undo = async () => {
     const canvas = fabricCanvasRef.current;
     if (!canvas || undoStackRef.current.length < 2) return;
@@ -305,20 +369,14 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
     if (current) redoStackRef.current.push(current);
     const prev = undoStackRef.current[undoStackRef.current.length - 1];
     if (!prev) return;
-    skipHistoryRef.current = true;
-    await canvas.loadFromJSON(prev);
-    canvas.requestRenderAll();
-    skipHistoryRef.current = false;
+    await restoreHistoryState(prev);
   };
   const redo = async () => {
     const canvas = fabricCanvasRef.current;
     if (!canvas || !redoStackRef.current.length) return;
     const next = redoStackRef.current.pop();
     undoStackRef.current.push(next);
-    skipHistoryRef.current = true;
-    await canvas.loadFromJSON(next);
-    canvas.requestRenderAll();
-    skipHistoryRef.current = false;
+    await restoreHistoryState(next);
   };
 
   const addStamp = (label: string, fill: string) => {
@@ -353,18 +411,47 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
       } else if (isPdfMime(attachment.mime, attachment.name)) {
         persistCurrentPage();
         const { jsPDF } = await import("jspdf");
+        const fabric = fabricNsRef.current;
+        const pdf = pdfDocRef.current;
+        if (!fabric || !pdf) throw new Error("เอกสาร PDF ยังไม่พร้อม");
         const out = new jsPDF({ orientation: "p", unit: "pt", format: "a4" });
         for (let i = 1; i <= pageCount; i++) {
-          await renderPdfPage(i);
-          const c = fabricCanvasRef.current;
-          const dataUrl = c.toDataURL({ format: "png", multiplier: 1 });
-          const w = c.getWidth(), h = c.getHeight();
-          const pageW = out.internal.pageSize.getWidth();
-          const pageH = out.internal.pageSize.getHeight();
-          const s = Math.min(pageW / w, pageH / h);
-          const drawW = w * s, drawH = h * s;
-          if (i > 1) out.addPage();
-          out.addImage(dataUrl, "PNG", (pageW - drawW) / 2, (pageH - drawH) / 2, drawW, drawH);
+          const rotation = pageRotationRef.current[i] || 0;
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: 1, rotation });
+          const scale = getCanvasWidth() / viewport.width;
+          const scaled = page.getViewport({ scale, rotation });
+          const tmp = document.createElement("canvas");
+          tmp.width = scaled.width; tmp.height = scaled.height;
+          const ctx = tmp.getContext("2d");
+          if (!ctx) throw new Error("เปิดพื้นที่ใบงานไม่สำเร็จ");
+          await page.render({ canvasContext: ctx, viewport: scaled }).promise;
+          const exportEl = document.createElement("canvas");
+          exportEl.width = scaled.width; exportEl.height = scaled.height;
+          const offscreen = new fabric.StaticCanvas(exportEl, {
+            width: scaled.width, height: scaled.height, backgroundColor: "#fff",
+          });
+          try {
+            const bg = await fabric.FabricImage.fromURL(tmp.toDataURL("image/png"));
+            bg.set({ originX: "left", originY: "top", left: 0, top: 0 });
+            offscreen.add(bg); offscreen.sendObjectToBack(bg);
+            const state = pageStatesRef.current[i];
+            if (state?.objects?.length) {
+              const objs = await fabric.util.enlivenObjects(state.objects);
+              objs.forEach((o: any) => offscreen.add(o));
+            }
+            offscreen.renderAll();
+            const dataUrl = offscreen.toDataURL({ format: "png", multiplier: 1 });
+            const w = offscreen.getWidth(), h = offscreen.getHeight();
+            const pageW = out.internal.pageSize.getWidth();
+            const pageH = out.internal.pageSize.getHeight();
+            const s = Math.min(pageW / w, pageH / h);
+            const drawW = w * s, drawH = h * s;
+            if (i > 1) out.addPage();
+            out.addImage(dataUrl, "PNG", (pageW - drawW) / 2, (pageH - drawH) / 2, drawW, drawH);
+          } finally {
+            offscreen.dispose();
+          }
         }
         const blob = out.output("blob");
         const base = attachment.name.replace(/\.[^.]+$/, "");
@@ -432,9 +519,9 @@ function CanvasImagePdfEditor({ open, attachment, blank, onClose, onSave }: Prop
           <Button size="sm" variant="outline" onClick={() => addStamp("สำเนา", "#0284c7")} className="h-8">สำเนา</Button>
           <Button size="sm" variant="outline" onClick={() => addStamp("อนุมัติ", "#16a34a")} className="h-8">อนุมัติ</Button>
           <div className="w-px h-6 bg-border mx-1" />
-          <MediaCaptureButtons compact disabled={saving || loading} onCaptured={file => onSave(file, file.name)} />
+          <MediaCaptureButtons compact disabled={saving || loading} onCaptured={async (file) => { await onSave(file, file.name); onClose(); }} />
 
-          {isPdfMime(attachment?.mime) && pageCount > 1 && (
+          {isPdfMime(attachment?.mime, attachment?.name) && pageCount > 1 && (
             <div className="flex items-center gap-1 ml-auto">
               <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => goPage(pageNum - 1)} disabled={pageNum <= 1}><ChevronLeft className="w-4 h-4" /></Button>
               <span className="text-xs">หน้า {pageNum}/{pageCount}</span>
@@ -472,7 +559,14 @@ function SignaturePadDialog({ onCancel, onDone }: { onCancel: () => void; onDone
   useEffect(() => {
     const c = ref.current; const ctx = c?.getContext("2d"); if (!c || !ctx) return;
     ctx.lineWidth = 2; ctx.strokeStyle = "#111"; ctx.lineCap = "round"; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-    const pos = (e: any) => { const r = c.getBoundingClientRect(); const t = e.touches?.[0] ?? e; return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+    const pos = (e: any) => {
+      const r = c.getBoundingClientRect();
+      const t = e.touches?.[0] ?? e;
+      return {
+        x: (t.clientX - r.left) * (r.width ? c.width / r.width : 1),
+        y: (t.clientY - r.top) * (r.height ? c.height / r.height : 1),
+      };
+    };
     const down = (e: any) => { drawing.current = true; const { x, y } = pos(e); ctx.beginPath(); ctx.moveTo(x, y); };
     const move = (e: any) => { if (!drawing.current) return; e.preventDefault(); const { x, y } = pos(e); ctx.lineTo(x, y); ctx.stroke(); };
     const up = () => { drawing.current = false; };
@@ -488,7 +582,7 @@ function SignaturePadDialog({ onCancel, onDone }: { onCancel: () => void; onDone
     <Dialog open onOpenChange={(o) => !o && onCancel()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>วาดลายเซ็น</DialogTitle></DialogHeader>
-        <canvas ref={ref} width={480} height={200} className="border rounded bg-white touch-none" />
+        <canvas ref={ref} width={480} height={200} className="w-full max-w-full border rounded bg-white touch-none" />
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={clear}>ล้าง</Button>
           <Button variant="outline" onClick={onCancel}>ยกเลิก</Button>

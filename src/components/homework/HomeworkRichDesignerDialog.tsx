@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
@@ -18,6 +18,7 @@ import { useAcademicYear } from "@/hooks/useAcademicYear";
 import { useUserRole } from "@/hooks/useUserRole";
 import { assignmentInSelectionTerm, subjectInSelectionTerm } from "@/lib/subjectSelectionTerm";
 import { notifyWorksheetClass } from "@/lib/worksheetNotifications";
+import { clearDriveSignedUrlCache } from "@/lib/driveFirstStorage";
 
 const EMPTY = `<h2 style="text-align:center;">ใบงาน</h2><p>คำสั่ง: ...</p>`;
 
@@ -30,18 +31,21 @@ interface Props {
 export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Props) {
   const qc = useQueryClient();
   const calendar = useAcademicYear();
-  const { userId } = useUserRole();
+  const { userId, role } = useUserRole();
   const selectionTerm = { academicYear: calendar.currentAcademicYear, semester: calendar.currentSemester };
   const [fullscreen, setFullscreen] = useState(true);
   const [title, setTitle] = useState("");
   const [subjectId, setSubjectId] = useState<string>("");
   const [classroomId, setClassroomId] = useState<string>("");
+  const [existingClassroom, setExistingClassroom] = useState<{ id: string; name: string } | null>(null);
+  const [existingSubject, setExistingSubject] = useState<{ id: string; name_th: string; code?: string | null } | null>(null);
   const [dueDate, setDueDate] = useState<string>("");
   const [html, setHtml] = useState(EMPTY);
   const [fields, setFields] = useState<EFormField[]>([]);
   const [mode, setMode] = useState<"html" | "pdf">("html");
   const [pdfPath, setPdfPath] = useState<string | null>(null);
   const [pdfSignedUrl, setPdfSignedUrl] = useState<string | null>(null);
+  const failedPdfPathRef = useRef<string | null>(null);
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
   const [worksheetFields, setWorksheetFields] = useState<WorksheetField[]>([]);
   const [saving, setSaving] = useState(false);
@@ -63,27 +67,29 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
   useBodyScrollLock(useFullscreen);
 
   // Load only classrooms / subjects assigned to the current teacher.
-  // Keep this in sync with the regular homework form, but do not fall back to
-  // all classrooms/subjects because teachers should only see their assignments.
+  // Only admin/director fall back to all classrooms/subjects.
   const { data: assignments = [], error: assignmentsError, refetch: retryAssignments } = useQuery({
-    queryKey: ["hw-rich-assignments", userId, selectionTerm.academicYear, selectionTerm.semester],
+    queryKey: ["hw-rich-assignments", userId, role, selectionTerm.academicYear, selectionTerm.semester],
     enabled: open && calendar.isReady && !!userId,
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
       if (!user) return [];
 
-      const { data: profile } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from("profiles")
         .select("employee_code,first_name,last_name")
         .eq("id", user.id)
         .maybeSingle();
+      if (profileError) throw profileError;
 
       let personnelId: string | null = null;
-      const { data: byUser } = await supabase
+      const { data: byUser, error: byUserError } = await supabase
         .from("personnel")
         .select("id,prefix,first_name,last_name")
         .eq("user_id", user.id)
         .maybeSingle();
+      if (byUserError) throw byUserError;
 
       let teacherName = byUser
         ? `${byUser.prefix || ""}${byUser.first_name || ""} ${byUser.last_name || ""}`.trim()
@@ -91,11 +97,12 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
 
       if (byUser?.id) personnelId = byUser.id;
       if (!personnelId && profile?.employee_code) {
-        const { data: byCode } = await supabase
+        const { data: byCode, error: byCodeError } = await supabase
           .from("personnel")
           .select("id,prefix,first_name,last_name")
           .eq("employee_code", profile.employee_code)
           .maybeSingle();
+        if (byCodeError) throw byCodeError;
         if (byCode?.id) {
           personnelId = byCode.id;
           teacherName = `${byCode.prefix || ""}${byCode.first_name || ""} ${byCode.last_name || ""}`.trim();
@@ -145,11 +152,13 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
         addRows(byName);
       }
 
-      if (map.size === 0) {
-        const [{ data: subs }, { data: rooms }] = await Promise.all([
+      if (map.size === 0 && (role === "admin" || role === "director")) {
+        const [{ data: subs, error: subsError }, { data: rooms, error: roomsError }] = await Promise.all([
           supabase.from("subjects").select("id,name_th,code,grade_level,semester,academic_year").order("code"),
           supabase.from("classrooms").select("id,name").order("name").limit(300),
         ]);
+        if (subsError) throw subsError;
+        if (roomsError) throw roomsError;
         (subs || []).filter((subject: any) => subjectInSelectionTerm(subject, selectionTerm)).forEach((subject: any) => {
           (rooms || []).forEach((classroom: any) => {
             map.set(`${classroom.id}|${subject.id}`, {
@@ -165,20 +174,28 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
       return Array.from(map.values());
     },
   });
-  const classrooms = useMemo(() => Array.from(
-    new Map(
+  const classrooms = useMemo(() => {
+    const map = new Map(
       assignments
         .filter((a: any) => a.classrooms?.id)
         .map((a: any) => [a.classrooms.id as string, a.classrooms as { id: string; name: string }])
-    ).values()
-  ), [assignments]);
-  const subjects = useMemo(() => Array.from(
-    new Map(
+    );
+    if (editingId && existingClassroom?.id && !map.has(existingClassroom.id)) {
+      map.set(existingClassroom.id, existingClassroom);
+    }
+    return Array.from(map.values());
+  }, [assignments, editingId, existingClassroom]);
+  const subjects = useMemo(() => {
+    const map = new Map(
       assignments
         .filter((a: any) => (!classroomId || a.classroom_id === classroomId) && a.subjects?.id)
         .map((a: any) => [a.subjects.id as string, a.subjects as { id: string; name_th: string; code?: string | null }])
-    ).values()
-  ), [assignments, classroomId]);
+    );
+    if (editingId && existingSubject?.id && !map.has(existingSubject.id) && (!existingClassroom?.id || !classroomId || classroomId === existingClassroom.id)) {
+      map.set(existingSubject.id, existingSubject);
+    }
+    return Array.from(map.values());
+  }, [assignments, classroomId, editingId, existingSubject, existingClassroom]);
 
   useEffect(() => {
     if (!subjectId) return;
@@ -189,21 +206,32 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
     if (!open) return;
     let active = true;
     setTitle(""); setSubjectId(""); setClassroomId(""); setDueDate("");
+    setExistingClassroom(null); setExistingSubject(null);
     setHtml(EMPTY); setFields([]); setLoadError(null);
     setMode("html"); setPdfPath(null); setPdfSignedUrl(null); setPendingPdfFile(null); setWorksheetFields([]);
+    failedPdfPathRef.current = null;
     if (!editingId) { setLoading(false); return; }
     setLoading(true);
     (async () => {
       try {
-        const { data, error } = await supabase.from("homework_assignments").select("*").eq("id", editingId).single();
+        const { data, error } = await supabase
+          .from("homework_assignments")
+          .select("*, classrooms(id,name), subjects(id,name_th,code)")
+          .eq("id", editingId)
+          .single();
         if (error) throw error;
         let signedUrl: string | null = null;
         if (data.pdf_path) {
+          failedPdfPathRef.current = data.pdf_path;
           const { data: signed, error: signError } = await supabase.storage.from("homework-files").createSignedUrl(data.pdf_path, 3600);
           if (signError || !signed?.signedUrl) throw signError || new Error("เปิด PDF ไม่สำเร็จ");
           signedUrl = signed.signedUrl;
         }
         if (!active) return;
+        const relClass = Array.isArray((data as any).classrooms) ? (data as any).classrooms[0] : (data as any).classrooms;
+        const relSubj = Array.isArray((data as any).subjects) ? (data as any).subjects[0] : (data as any).subjects;
+        setExistingClassroom(relClass?.id ? relClass : data.classroom_id ? { id: data.classroom_id, name: "ห้องเรียนเดิม" } : null);
+        setExistingSubject(relSubj?.id ? relSubj : data.subject_id ? { id: data.subject_id, name_th: "วิชาเดิม" } : null);
         setTitle(data.title || ""); setSubjectId(data.subject_id || ""); setClassroomId(data.classroom_id || "");
         setDueDate(data.due_date || ""); setHtml(data.content_html || EMPTY);
         setFields((data.answer_fields || []) as unknown as EFormField[]);
@@ -219,7 +247,8 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
 
   const save = async () => {
     if (loading || loadError || saving) return;
-    if (!calendar.isReady || assignmentsError) { toast.error("โหลดรายวิชาของภาคเรียนไม่สำเร็จ กรุณาลองใหม่"); return; }
+    if (!calendar.isReady) { toast.info("กำลังโหลดข้อมูลภาคเรียน กรุณารอสักครู่"); return; }
+    if (assignmentsError) { toast.error("โหลดรายวิชาของภาคเรียนไม่สำเร็จ กรุณาลองใหม่"); return; }
     if (!editingId && subjectId && !subjects.some(s => s.id === subjectId)) { toast.error("กรุณาเลือกวิชาในภาคเรียนปัจจุบัน"); return; }
     if (!title.trim()) { toast.error("กรอกชื่อใบงาน"); return; }
     if (!classroomId) { toast.error("เลือกห้องเรียน"); return; }
@@ -251,7 +280,7 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
         : null;
 
 
-      const payload: any = {
+      const basePayload: any = {
         title,
         subject_id: subjectId || null,
         classroom_id: classroomId,
@@ -261,18 +290,21 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
         pdf_path: mode === "pdf" ? finalPdfPath : null,
         worksheet_fields: mode === "pdf" ? worksheetFields : [],
         total_score: totalScore,
-        assigned_by,
         status: "active",
-        school_id: prof?.school_id || null,
-        created_by: user.id,
       };
       let savedId = editingId;
       if (editingId) {
-        const { error } = await supabase.from("homework_assignments").update(payload).eq("id", editingId).select("id").single();
+        const { error } = await supabase.from("homework_assignments").update(basePayload).eq("id", editingId).select("id").single();
         if (error) throw error;
         toast.success("บันทึกใบงานแล้ว");
       } else {
-        const { data: created, error } = await supabase.from("homework_assignments").insert(payload).select("id").single();
+        const insertPayload = {
+          ...basePayload,
+          assigned_by,
+          school_id: prof?.school_id || null,
+          created_by: user.id,
+        };
+        const { data: created, error } = await supabase.from("homework_assignments").insert(insertPayload).select("id").single();
         if (error) throw error;
         savedId = created.id;
         toast.success("สร้างใบงานใหม่แล้ว");
@@ -346,7 +378,7 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [touch-action:pan-y] md:overflow-hidden">
-        {loading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div> : loadError ? <div className="p-4 space-y-2"><p className="text-destructive">{loadError}</p><Button variant="outline" onClick={() => setRetryLoad(v => v + 1)}>ลองใหม่</Button></div> : mode === "html" ? (
+        {loading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div> : loadError ? <div className="p-4 space-y-2"><p className="text-destructive">{loadError}</p><Button variant="outline" onClick={() => { const p = pdfPath || failedPdfPathRef.current; if (p) clearDriveSignedUrlCache("homework-files", p); setRetryLoad(v => v + 1); }}>ลองใหม่</Button></div> : mode === "html" ? (
           <EFormTemplateDesigner
             initialHtml={html}
             initialFields={fields}
@@ -359,6 +391,12 @@ export function HomeworkRichDesignerDialog({ open, onOpenChange, editingId }: Pr
             <div className="flex-1 min-w-0 min-h-0">
               <PdfWorksheetDesigner
                 initialPdfUrl={pendingPdfUrl || pdfSignedUrl}
+                pdfPath={pendingPdfFile ? null : (pdfPath || failedPdfPathRef.current)}
+                onRetryPdf={() => {
+                  const p = pdfPath || failedPdfPathRef.current;
+                  if (p) clearDriveSignedUrlCache("homework-files", p);
+                  setRetryLoad(v => v + 1);
+                }}
                 initialFields={worksheetFields}
                 onPdfChange={setPendingPdfFile}
                 onFieldsChange={setWorksheetFields}

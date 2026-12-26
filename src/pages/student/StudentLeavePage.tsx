@@ -16,6 +16,7 @@ import { Plus, Trash2, Check, Search, FileText, CalendarDays, Paperclip, Eye } f
 import { ScanSearchButton } from "@/components/student/ScanSearchButton";
 import { useStudentData } from "@/hooks/useStudentData";
 import { useUserRole } from "@/hooks/useUserRole";
+import { useParentChildren } from "@/hooks/useParentChildren";
 import { useAcademicYear } from "@/hooks/useAcademicYear";
 import { AcademicYearFilter } from "@/components/AcademicYearFilter";
 import { BEDatePicker } from "@/components/ui/be-date-picker";
@@ -46,7 +47,9 @@ const statusColors: Record<string, string> = {
 const StudentLeaveForm = () => {
   const { lang } = useLanguage();
   const { userId, isParent } = useUserRole();
+  const { children: parentChildren } = useParentChildren();
   const qc = useQueryClient();
+  const [selectedChildId, setSelectedChildId] = useState("");
   const [leaveType, setLeaveType] = useState("sick");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -54,22 +57,17 @@ const StudentLeaveForm = () => {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const selectedParentChild = useMemo(() => {
+    if (!isParent) return null;
+    return parentChildren.find((c) => c.id === selectedChildId) ?? parentChildren[0] ?? null;
+  }, [isParent, parentChildren, selectedChildId]);
+
   // Find the student record linked to this user via students.auth_user_id (primary FK).
   // Fall back to profiles.student_code only if the FK is not yet set (legacy unlinked rows).
-  const { data: myStudent } = useQuery({
-    queryKey: ["my_student_record", userId, isParent],
-    enabled: !!userId,
+  const { data: ownStudent } = useQuery({
+    queryKey: ["my_student_record", userId],
+    enabled: !!userId && !isParent,
     queryFn: async () => {
-      if (isParent) {
-        // Parents file leave for their linked child (students.parent_user_id/_2).
-        const { data: child, error: childErr } = await supabase
-          .from("students")
-          .select("id, student_code, prefix, first_name, last_name, classrooms!students_classroom_id_fkey(name, grade_level)")
-          .or(`parent_user_id.eq.${userId},parent_user_id_2.eq.${userId}`)
-          .order("student_code").limit(1).maybeSingle();
-        if (childErr) throw childErr;
-        if (child) return child;
-      }
       const { data: byFk } = await supabase
         .from("students")
         .select("id, student_code, prefix, first_name, last_name, classrooms!students_classroom_id_fkey(name, grade_level)")
@@ -106,6 +104,7 @@ const StudentLeaveForm = () => {
 
   });
 
+  const myStudent = isParent ? selectedParentChild : ownStudent;
   const studentId = myStudent?.id;
 
   const { data: myLeaves = [] } = useQuery({
@@ -162,6 +161,21 @@ const StudentLeaveForm = () => {
         <p className="text-sm text-muted-foreground mt-1">
           {lang === "th" ? "กรอกข้อมูลเพื่อยื่นใบลา" : "Fill the form to submit a leave request"}
         </p>
+        {isParent && parentChildren.length > 1 && (
+          <div className="mt-3 max-w-sm">
+            <Label>{lang === "th" ? "เลือกบุตรหลาน" : "Select Child"}</Label>
+            <Select value={selectedParentChild?.id || ""} onValueChange={setSelectedChildId}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {parentChildren.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.prefix || ""}{c.first_name} {c.last_name} ({c.student_code})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {myStudent && (
           <p className="text-sm text-muted-foreground mt-1">
             {lang === "th" ? "นักเรียน:" : "Student:"} {myStudent.prefix}{myStudent.first_name} {myStudent.last_name} ({myStudent.student_code})
@@ -289,7 +303,8 @@ const StudentLeaveForm = () => {
 /* ─── Admin / Teacher / Director View ─── */
 const AdminLeaveView = () => {
   const { lang } = useLanguage();
-  const { role } = useUserRole();
+  const { role, isObserver } = useUserRole();
+  const canWrite = !isObserver;
   const qc = useQueryClient();
   const studentData = useStudentData();
   const { currentAcademicYear, currentSemester, academicYearOptions } = useAcademicYear();
@@ -340,6 +355,7 @@ const AdminLeaveView = () => {
 
   const [savingLeave, setSavingLeave] = useState(false);
   const handleAdd = async () => {
+    if (!canWrite) return;
     if (!studentId || !startDate || !endDate) {
       toast.error(lang === "th" ? "กรุณากรอกข้อมูลให้ครบ" : "Please fill all required fields");
       return;
@@ -376,6 +392,7 @@ const AdminLeaveView = () => {
   };
 
   const handleApprove = async (id: string) => {
+    if (!canWrite) return;
     const { data: upd, error } = await supabase
       .from("student_leaves")
       .update({ status: "approved", approved_by: role || "staff" } as any)
@@ -390,6 +407,7 @@ const AdminLeaveView = () => {
   };
 
   const handleReject = async (id: string) => {
+    if (!canWrite) return;
     const { data: upd, error } = await supabase
       .from("student_leaves")
       .update({ status: "rejected", approved_by: role || "staff" } as any)
@@ -404,6 +422,7 @@ const AdminLeaveView = () => {
   };
 
   const handleDelete = async (id: string) => {
+    if (!canWrite) return;
     const ok = await swal.confirm({ title: "ยืนยันการลบ?", text: "ต้องการลบใบลานี้หรือไม่", danger: true });
     if (!ok) return;
     const { error: delErr } = await supabase.from("student_leaves").delete().eq("id", id);
@@ -423,6 +442,7 @@ const AdminLeaveView = () => {
           {academicYear > 0 && <AcademicYearFilter compact academicYear={academicYear} onAcademicYearChange={setAcademicYear} semester={semester} onSemesterChange={setSemester} academicYearOptions={academicYearOptions} allowAllSemesters />}
         </div>
       </div>
+      {canWrite && (
       <div className="flex items-center gap-2">
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="w-4 h-4 mr-2" />{lang === "th" ? "บันทึกการลา" : "New Leave"}</Button></DialogTrigger>
@@ -457,6 +477,7 @@ const AdminLeaveView = () => {
           </DialogContent>
         </Dialog>
       </div>
+      )}
 
       <Card className="border-dashed">
         <CardContent className="pt-4 pb-3">
@@ -520,8 +541,8 @@ const AdminLeaveView = () => {
                   <TableCell><Badge className={statusColors[r.status] || ""}>{statusLabels[r.status]?.[lang] || r.status}</Badge></TableCell>
                   <TableCell className="flex gap-1">
                     <Button variant="ghost" size="sm" onClick={() => setViewLeave(r)} title={lang === "th" ? "ดูรายละเอียด" : "View details"}><Eye className="w-4 h-4 text-primary" /></Button>
-                    {r.status === "pending" && <Button variant="ghost" size="sm" onClick={() => handleApprove(r.id)} title={lang === "th" ? "อนุมัติ" : "Approve"}><Check className="w-4 h-4 text-green-600" /></Button>}
-                    <Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)} title={lang === "th" ? "ลบ" : "Delete"}><Trash2 className="w-4 h-4 text-destructive" /></Button>
+                    {canWrite && r.status === "pending" && <Button variant="ghost" size="sm" onClick={() => handleApprove(r.id)} title={lang === "th" ? "อนุมัติ" : "Approve"}><Check className="w-4 h-4 text-green-600" /></Button>}
+                    {canWrite && <Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)} title={lang === "th" ? "ลบ" : "Delete"}><Trash2 className="w-4 h-4 text-destructive" /></Button>}
                   </TableCell>
                 </TableRow>
               );
@@ -577,7 +598,7 @@ const AdminLeaveView = () => {
               )}
               <div className="flex items-center justify-between pt-2 border-t">
                 <Badge className={statusColors[viewLeave.status] || ""}>{statusLabels[viewLeave.status]?.[lang] || viewLeave.status}</Badge>
-                {viewLeave.status === "pending" && (
+                {canWrite && viewLeave.status === "pending" && (
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" onClick={() => handleReject(viewLeave.id)} className="text-destructive border-destructive/30 hover:bg-destructive/10">
                       {lang === "th" ? "ไม่อนุมัติ" : "Reject"}

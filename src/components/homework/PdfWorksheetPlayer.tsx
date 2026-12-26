@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Loader2, Check, X, ZoomIn, ZoomOut, MoveHorizontal } from "lucide-react";
 import { renderPdfToImages, gradeField, isWorksheetGradable, type WorksheetField, type WorksheetPageImage } from "@/lib/pdfWorksheet";
 import { supabase } from "@/integrations/supabase/client";
+import { clearDriveSignedUrlCache } from "@/lib/driveFirstStorage";
+import { uploadHomeworkFile } from "@/lib/homeworkStorage";
 import MediaCaptureButtons from "./MediaCaptureButtons";
 import WorksheetPaint from "./WorksheetPaint";
 import WorksheetInteractiveControl from "./WorksheetInteractiveControl";
@@ -13,6 +15,8 @@ import { hasWorksheetAnswer } from "@/lib/worksheetGrading";
 
 interface Props {
   pdfUrl: string;
+  pdfPath?: string | null;
+  onRetryPdf?: () => void;
   fields: WorksheetField[];
   answers: Record<string, any>;
   onAnswersChange: (a: Record<string, any>) => void;
@@ -23,7 +27,7 @@ interface Props {
   workspace?: boolean;
 }
 
-export default function PdfWorksheetPlayer({ pdfUrl, fields, answers, onAnswersChange, readOnly, showResults, studentId, compact, workspace }: Props) {
+export default function PdfWorksheetPlayer({ pdfUrl, pdfPath, onRetryPdf, fields, answers, onAnswersChange, readOnly, showResults, compact, workspace }: Props) {
   const [zoom, setZoom] = useState(100);
   const [pages, setPages] = useState<WorksheetPageImage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,7 +52,11 @@ export default function PdfWorksheetPlayer({ pdfUrl, fields, answers, onAnswersC
   if (error) return (
     <div className="p-6 text-center space-y-2">
       <p className="text-sm text-destructive">โหลด PDF ไม่สำเร็จ: {error}</p>
-      <Button size="sm" variant="outline" onClick={() => setRetryPdf(v => v + 1)}>
+      <Button size="sm" variant="outline" onClick={() => {
+        if (pdfPath) clearDriveSignedUrlCache("homework-files", pdfPath);
+        onRetryPdf?.();
+        setRetryPdf(v => v + 1);
+      }}>
         ลองใหม่
       </Button>
     </div>
@@ -84,7 +92,6 @@ export default function PdfWorksheetPlayer({ pdfUrl, fields, answers, onAnswersC
                     value={answers[f.id]}
                     onChange={(v) => set(f.id, v)}
                     readOnly={readOnly}
-                    studentId={studentId}
                   />
                   {result && (
                     <div className={`absolute -top-2 -right-2 rounded-full p-0.5 ${result.correct ? "bg-success" : "bg-destructive"} text-primary-foreground shadow`}>
@@ -102,22 +109,22 @@ export default function PdfWorksheetPlayer({ pdfUrl, fields, answers, onAnswersC
   );
 }
 
-function FieldControl({ field, value, onChange, readOnly, studentId }: {
-  field: WorksheetField; value: any; onChange: (v: any) => void; readOnly?: boolean; studentId?: string | null;
+function FieldControl({ field, value, onChange, readOnly }: {
+  field: WorksheetField; value: any; onChange: (v: any) => void; readOnly?: boolean;
 }) {
   if (["select", "multiselect", "match", "order", "number"].includes(field.type)) return <WorksheetInteractiveControl field={field} value={value} onChange={onChange} readOnly={readOnly} />;
   if (field.type === "text") {
-    return <Input aria-label={field.label || "เติมคำ"} className="w-full h-full text-sm bg-background/95 border-primary/50" disabled={readOnly}
+    return <Input aria-label={field.label || "เติมคำ"} className="w-full h-full min-h-[28px] text-sm bg-background/95 border-primary/50" disabled={readOnly}
       placeholder={field.placeholder || field.label} value={value || ""} onChange={(e) => onChange(e.target.value)} />;
   }
   if (field.type === "textarea") {
-    return <Textarea className="w-full h-full text-sm bg-background/95 border-primary/50 resize-none" disabled={readOnly}
+    return <Textarea className="w-full h-full min-h-[28px] text-sm bg-background/95 border-primary/50 resize-none" disabled={readOnly}
       placeholder={field.placeholder || field.label} value={value || ""} onChange={(e) => onChange(e.target.value)} />;
   }
   if (field.type === "checkbox") {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-background/80 border border-primary/50 rounded">
-        <Checkbox checked={!!value} disabled={readOnly} onCheckedChange={(c) => onChange(!!c)} className="w-5 h-5" />
+      <div className="w-full h-full min-w-[24px] min-h-[24px] flex items-center justify-center bg-background/80 border border-primary/50 rounded">
+        <Checkbox checked={!!value} disabled={readOnly} onCheckedChange={(c) => onChange(!!c)} className="w-6 h-6 min-w-[24px] min-h-[24px]" />
       </div>
     );
   }
@@ -125,8 +132,8 @@ function FieldControl({ field, value, onChange, readOnly, studentId }: {
     return (
       <div className="w-full h-full bg-background/95 border border-primary/50 rounded p-1 overflow-auto text-xs space-y-0.5">
         {(field.options || []).map((opt, i) => (
-          <label key={i} className="flex items-center gap-1 cursor-pointer">
-            <input type="radio" name={field.id} disabled={readOnly} checked={value !== undefined && value !== null && value !== "" && Number(value) === i} onChange={() => onChange(i)} />
+          <label key={i} className="flex items-center gap-1.5 min-h-[28px] cursor-pointer">
+            <input type="radio" name={field.id} className="w-5 h-5 min-w-[20px] min-h-[20px] shrink-0" disabled={readOnly} checked={value !== undefined && value !== null && value !== "" && Number(value) === i} onChange={() => onChange(i)} />
             <span className="truncate">{opt}</span>
           </label>
         ))}
@@ -137,12 +144,12 @@ function FieldControl({ field, value, onChange, readOnly, studentId }: {
     return <WorksheetPaint value={value} onChange={onChange} readOnly={readOnly} label={field.label} />;
   }
   if (field.type === "audio") {
-    return <AudioRecorder value={value} onChange={onChange} readOnly={readOnly} studentId={studentId} />;
+    return <AudioRecorder value={value} onChange={onChange} readOnly={readOnly} />;
   }
   return null;
 }
 
-function AudioRecorder({ value, onChange, readOnly, studentId }: { value: any; onChange: (v: string) => void; readOnly?: boolean; studentId?: string | null }) {
+function AudioRecorder({ value, onChange, readOnly }: { value: any; onChange: (v: string) => void; readOnly?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -160,14 +167,12 @@ function AudioRecorder({ value, onChange, readOnly, studentId }: { value: any; o
   return <div className="w-full h-full overflow-auto bg-background/95 border border-primary/50 rounded p-1 space-y-1">
     <div className="flex flex-wrap items-center gap-1">
       {!readOnly && <MediaCaptureButtons compact audioOnly onCaptured={async file => {
-        const path = `worksheet-audio/${studentId || "anon"}/${crypto.randomUUID()}_${file.name}`;
-        const { error } = await supabase.storage.from("homework-files").upload(path, file, { contentType: file.type, upsert: false });
-        if (error) throw error;
-        onChange(path);
+        const att = await uploadHomeworkFile(file, "worksheet-audio");
+        onChange(att.path);
       }} />}
       {!value && <span className="text-xs text-muted-foreground">ยังไม่มีเสียง</span>}
     </div>
     {url && <audio src={url} controls className="w-full min-w-0 h-8" onError={() => setError("เล่นไฟล์เสียงไม่สำเร็จ")} />}
-    {error && <div className="text-xs text-destructive"><p>{error}</p><Button type="button" size="sm" variant="ghost" onClick={() => setRetry(r => r + 1)}>ลองใหม่</Button></div>}
+    {error && <div className="text-xs text-destructive"><p>{error}</p><Button type="button" size="sm" variant="ghost" onClick={() => { if (value) clearDriveSignedUrlCache("homework-files", value); setRetry(r => r + 1); }}>ลองใหม่</Button></div>}
   </div>;
 }

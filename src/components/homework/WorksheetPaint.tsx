@@ -25,7 +25,7 @@ const HEIGHT = 450;
 export default function WorksheetPaint({ value, onChange, readOnly, label }: { value: unknown; onChange: (value: string) => void; readOnly?: boolean; label?: string }) {
   const [open, setOpen] = useState(false);
   return <div className="relative w-full h-full border border-primary/50 rounded bg-background/95 overflow-hidden pointer-events-none">
-    {typeof value === "string" && value ? <img src={value} alt={label || "ภาพวาด"} className="w-full h-full object-fill" /> : null}
+    {typeof value === "string" && value ? <img src={value} alt={label || "ภาพวาด"} className="w-full h-full object-contain" /> : null}
     <Button type="button" size="sm" variant="secondary" className="absolute top-1 left-1 h-8 px-2 pointer-events-auto" title="เปิดหน้าวาดเต็มจอ" aria-label="เปิดหน้าวาดเต็มจอ" onClick={() => setOpen(true)}><Maximize /><span className="hidden sm:inline">{readOnly ? "ดูภาพ" : "วาดภาพ"}</span></Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent aria-describedby={undefined} className="w-full max-w-none h-[100dvh] sm:h-[100dvh] sm:max-h-[100dvh] sm:rounded-none rounded-none p-0 sm:p-0 sm:pt-0 sm:pb-0 gap-0 flex flex-col overflow-hidden">
@@ -43,6 +43,8 @@ function PaintEditor({ value, onChange, readOnly, onClose }: { value: string; on
   const points = useRef<number[][]>([]);
   const before = useRef<ImageData | null>(null);
   const drawing = useRef(false);
+  const activePointerId = useRef<number | null>(null);
+  const mounted = useRef(true);
   const loading = useRef(true);
   const history = useRef<ImageData[]>([]);
   const cursor = useRef(0);
@@ -56,6 +58,11 @@ function PaintEditor({ value, onChange, readOnly, onClose }: { value: string; on
   const [zoom, setZoom] = useState(100);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const syncHistory = () => setHistoryState({ undo: cursor.current > 0, redo: cursor.current < history.current.length - 1 });
   const snapshot = () => {
@@ -122,8 +129,9 @@ function PaintEditor({ value, onChange, readOnly, onClose }: { value: string; on
     ctx.restore();
   };
   const endStroke = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current) return;
+    if (!drawing.current || activePointerId.current !== e.pointerId) return;
     drawing.current = false;
+    activePointerId.current = null;
     if (canvas.current?.hasPointerCapture(e.pointerId)) canvas.current.releasePointerCapture(e.pointerId);
     snapshot(); publish();
   };
@@ -174,8 +182,8 @@ function PaintEditor({ value, onChange, readOnly, onClose }: { value: string; on
           if (tool === "picker") { const rgba = ctx.getImageData(p[0], p[1], 1, 1).data; if (rgba[3]) setColor(`#${Array.from(rgba.slice(0, 3)).map(v => v.toString(16).padStart(2, "0")).join("")}`); return; }
           if (tool === "fill") { const img = ctx.getImageData(0, 0, WIDTH, HEIGHT); if (fillPaintRegion(img.data, WIDTH, HEIGHT, p[0], p[1], paintHexColor(color, opacity))) { ctx.putImageData(img, 0, 0); snapshot(); publish(); } return; }
           if (tool === "text") { if (!text.trim()) { toast.error("พิมพ์ข้อความก่อนวางบนภาพ"); return; } ctx.save(); ctx.fillStyle = color; ctx.globalAlpha = opacity / 100; ctx.font = `${Math.max(16, size * 3)}px sans-serif`; ctx.fillText(text, p[0], p[1]); ctx.restore(); snapshot(); publish(); return; }
-          c.setPointerCapture(e.pointerId); before.current = ctx.getImageData(0, 0, WIDTH, HEIGHT); points.current = [p]; drawing.current = true; render();
-        }} onPointerMove={e => { if (!drawing.current) return; const p = position(e); if (p) { points.current.push(p); render(); } }} onPointerUp={endStroke} onPointerCancel={endStroke} />
+          c.setPointerCapture(e.pointerId); activePointerId.current = e.pointerId; before.current = ctx.getImageData(0, 0, WIDTH, HEIGHT); points.current = [p]; drawing.current = true; render();
+        }} onPointerMove={e => { if (!drawing.current || activePointerId.current !== e.pointerId) return; const p = position(e); if (p) { points.current.push(p); render(); } }} onPointerUp={endStroke} onPointerCancel={endStroke} />
       </div>
       {error && <p role="alert" className="text-destructive text-sm mt-2">{error}</p>}
     </div>
@@ -192,8 +200,21 @@ function PaintEditor({ value, onChange, readOnly, onClose }: { value: string; on
       if (!file) return;
       if (file.size > 10 * 1024 * 1024) { toast.error("รูปภาพต้องไม่เกิน 10MB"); return; }
       const url = URL.createObjectURL(file); const img = new Image();
-      img.onload = () => { const ctx = canvas.current?.getContext("2d"); if (ctx) { const scale = Math.min(WIDTH / img.width, HEIGHT / img.height); ctx.drawImage(img, (WIDTH - img.width * scale) / 2, (HEIGHT - img.height * scale) / 2, img.width * scale, img.height * scale); snapshot(); publish(); } URL.revokeObjectURL(url); };
-      img.onerror = () => { URL.revokeObjectURL(url); toast.error("เปิดรูปภาพไม่สำเร็จ"); }; img.src = url;
+      img.onload = () => {
+        if (!mounted.current) { URL.revokeObjectURL(url); return; }
+        const ctx = canvas.current?.getContext("2d");
+        if (ctx) {
+          const scale = Math.min(WIDTH / img.width, HEIGHT / img.height);
+          ctx.drawImage(img, (WIDTH - img.width * scale) / 2, (HEIGHT - img.height * scale) / 2, img.width * scale, img.height * scale);
+          snapshot(); publish();
+        }
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        if (mounted.current) toast.error("เปิดรูปภาพไม่สำเร็จ");
+      };
+      img.src = url;
     }} />
   </>;
 }

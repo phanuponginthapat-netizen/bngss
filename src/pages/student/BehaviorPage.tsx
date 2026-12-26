@@ -46,8 +46,9 @@ const BehaviorPage = () => {
   const { lang } = useLanguage();
   const qc = useQueryClient();
   const studentData = useStudentData({ classroomScope: "school", skipAutoFilter: true });
-  const { isParent, isStudent, userId } = useUserRole();
+  const { isParent, isStudent, isObserver, userId } = useUserRole();
   const isFamily = isParent || isStudent;
+  const canWrite = !isFamily && !isObserver;
   const { childIds } = useParentChildren();
   const { data: selfStudent } = useQuery({
     queryKey: ["behavior-self-student", userId],
@@ -134,6 +135,7 @@ const BehaviorPage = () => {
 
   const [savingBehavior, setSavingBehavior] = useState(false);
   const handleAdd = async () => {
+    if (!canWrite) return;
     if (!studentId) { toast.error(lang === "th" ? "กรุณาเลือกนักเรียน" : "Please select a student"); return; }
     if (!desc) { toast.error(lang === "th" ? "กรุณากรอกรายละเอียด" : "Please fill in description"); return; }
     if (savingBehavior) return;
@@ -190,7 +192,7 @@ const BehaviorPage = () => {
   };
 
   const handleDelete = async (id: string) => {
-    if (isFamily) return;
+    if (!canWrite) return;
     const ok = await swal.confirm({ title: "ยืนยันการลบ?", text: "ต้องการลบบันทึกพฤติกรรมนี้หรือไม่", danger: true });
     if (!ok) return;
     const { error } = await supabase.from("behavior_records").delete().eq("id", id);
@@ -231,7 +233,7 @@ const BehaviorPage = () => {
         </div>
       </div>
       <div className="flex items-center gap-2 flex-wrap">
-        {!isFamily && (
+        {canWrite && (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="w-4 h-4 mr-2" />{lang === "th" ? "บันทึกพฤติกรรม" : "Record"}</Button></DialogTrigger>
           <DialogContent className="sm:max-w-lg">
@@ -319,7 +321,7 @@ const BehaviorPage = () => {
           </DialogContent>
         </Dialog>
         )}
-        {!isFamily && <Button variant="outline" onClick={() => setScanOpen(true)} className="gap-1">
+        {canWrite && <Button variant="outline" onClick={() => setScanOpen(true)} className="gap-1">
           <ScanLine className="w-4 h-4" />
           {lang === "th" ? "สแกน QR นักเรียน" : "Scan QR"}
         </Button>}
@@ -382,7 +384,7 @@ const BehaviorPage = () => {
             <TableHead className="text-center">{lang === "th" ? "คะแนนรวม" : "Net"}</TableHead>
             <TableHead className="hidden sm:table-cell">{lang === "th" ? "ล่าสุด" : "Latest"}</TableHead>
             <TableHead>{lang === "th" ? "จำนวน" : "Count"}</TableHead>
-            <TableHead></TableHead>
+            {canWrite && <TableHead></TableHead>}
           </TableRow></TableHeader>
           <TableBody>
             {rosterRows.map(({ student: s, latest: r, count, pos, neg, net }) => (
@@ -398,7 +400,7 @@ const BehaviorPage = () => {
                   {r ? r.description : (lang === "th" ? "ยังไม่มีบันทึก" : "No records")}
                 </TableCell>
                 <TableCell className="text-center">{count}</TableCell>
-                <TableCell>{r && !isFamily && <Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)}><Trash2 className="w-4 h-4 text-destructive" /></Button>}</TableCell>
+                {canWrite && <TableCell>{r && <Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)}><Trash2 className="w-4 h-4 text-destructive" /></Button>}</TableCell>}
               </TableRow>
             ))}
             {rosterRows.length === 0 && <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">{lang === "th" ? "ไม่มีข้อมูล" : "No data"}</TableCell></TableRow>}

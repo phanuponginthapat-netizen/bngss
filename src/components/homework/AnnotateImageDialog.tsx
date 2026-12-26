@@ -6,7 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pencil, Circle as CircleIcon, Square, Type, Trash2, Save, Undo2 } from "lucide-react";
 import { toast } from "sonner";
-import { uploadPublicFileWithFallback } from "@/lib/uploadFallback";
+import { uploadHomeworkFile } from "@/lib/homeworkStorage";
+import { resolveStorageUrl } from "@/lib/storageUrl";
 
 type Tool = "draw" | "circle" | "rect" | "text" | "select";
 
@@ -15,12 +16,14 @@ interface Props {
   onOpenChange: (v: boolean) => void;
   imageUrl: string;
   initialAnnotatedUrl?: string | null;
-  onSaved: (annotatedUrl: string) => void | Promise<void>;
+  taskId?: string | null;
+  studentId?: string | null;
+  onSaved: (annotatedPath: string) => void | Promise<void>;
 }
 
 const COLORS = ["#ef4444", "#3b82f6", "#22c55e", "#f59e0b", "#111827"];
 
-export default function AnnotateImageDialog({ open, onOpenChange, imageUrl, initialAnnotatedUrl, onSaved }: Props) {
+export default function AnnotateImageDialog({ open, onOpenChange, imageUrl, initialAnnotatedUrl, taskId, studentId, onSaved }: Props) {
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const fcRef = useRef<FabricCanvas | null>(null);
   const [tool, setTool] = useState<Tool>("draw");
@@ -46,18 +49,24 @@ export default function AnnotateImageDialog({ open, onOpenChange, imageUrl, init
     });
     fcRef.current = fc;
     const src = initialAnnotatedUrl || imageUrl;
-    FabricImage.fromURL(src, { crossOrigin: "anonymous" }).then((img) => {
-      if (!img) return;
-      const maxW = 900, maxH = 620;
-      const scale = Math.min(maxW / (img.width || 1), maxH / (img.height || 1), 1);
-      const w = (img.width || 0) * scale;
-      const h = (img.height || 0) * scale;
-      fc.setDimensions({ width: w, height: h });
-      img.scale(scale);
-      img.set({ originX: "left", originY: "top", left: 0, top: 0, selectable: false, evented: false });
-      fc.backgroundImage = img;
-      fc.renderAll();
-    }).catch(() => toast.error("โหลดรูปไม่สำเร็จ (อาจติด CORS)"));
+    resolveStorageUrl("homework-files", src)
+      .then((resolved) => {
+        if (cancelled) return null;
+        return FabricImage.fromURL(resolved, { crossOrigin: "anonymous" });
+      })
+      .then((img) => {
+        if (cancelled || !img) return;
+        const maxW = 900, maxH = 620;
+        const scale = Math.min(maxW / (img.width || 1), maxH / (img.height || 1), 1);
+        const w = (img.width || 0) * scale;
+        const h = (img.height || 0) * scale;
+        fc.setDimensions({ width: w, height: h });
+        img.scale(scale);
+        img.set({ originX: "left", originY: "top", left: 0, top: 0, selectable: false, evented: false });
+        fc.backgroundImage = img;
+        fc.renderAll();
+      })
+      .catch(() => { if (!cancelled) toast.error("โหลดรูปไม่สำเร็จ (อาจติด CORS)"); });
 
     setReady(v => v + 1);
     return fc;
@@ -65,7 +74,7 @@ export default function AnnotateImageDialog({ open, onOpenChange, imageUrl, init
     start();
     return () => { cancelled = true; fc?.dispose(); fcRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, imageUrl, initialAnnotatedUrl]);
 
   // React to tool/color changes
   useEffect(() => {
@@ -117,9 +126,10 @@ export default function AnnotateImageDialog({ open, onOpenChange, imageUrl, init
     try {
       const dataUrl = fc.toDataURL({ format: "png", multiplier: 1 });
       const blob = await (await fetch(dataUrl)).blob();
-      const path = `homework/annotated/${Date.now()}.png`;
-      const res = await uploadPublicFileWithFallback("cms-images", path, blob, { contentType: "image/png", upsert: true });
-      await onSaved(res.publicUrl);
+      const file = new File([blob], `annotated_${Date.now()}.png`, { type: "image/png" });
+      const folder = `annotations/${taskId || "general"}/${studentId || "item"}`;
+      const att = await uploadHomeworkFile(file, folder);
+      await onSaved(att.path);
       toast.success("บันทึกรูปที่ตรวจแล้ว");
       onOpenChange(false);
     } catch (e: any) {

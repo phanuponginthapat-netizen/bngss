@@ -11,11 +11,12 @@ import { Button } from "@/components/ui/button";
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles?: AppRole[];
+  blockObserver?: boolean;
 }
 
-const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, allowedRoles, blockObserver }: ProtectedRouteProps) => {
   const { isReady, session } = useAuthSession();
-  const { role, realRole, loading, userId, isTeacherAdmin, rolesError, retryRoles } = useUserRole();
+  const { role, realRole, loading, userId, isTeacherAdmin, isObserver, rolesError, retryRoles } = useUserRole();
   const location = useLocation();
 
   // If a teacher-admin previewing as "teacher" enters an admin-only route,
@@ -82,6 +83,15 @@ const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
     if (location.pathname === "/link-account") return <>{children}</>;
     // ส่ง reason ไปด้วย เพื่อให้หน้า login ออกจากระบบและแจ้งเตือน แทนการวนกลับมาที่นี่ไม่รู้จบ
     return <Navigate to="/login?reason=no_role" replace />;
+  }
+
+  if (blockObserver && isObserver) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[400px] text-center">
+        <h2 className="text-2xl font-bold text-destructive mb-2">ไม่มีสิทธิ์เข้าถึง</h2>
+        <p className="text-muted-foreground">สิทธิ์ผู้สังเกตการณ์ไม่สามารถเข้าหน้าตั้งค่าผู้ดูแลระบบได้</p>
+      </div>
+    );
   }
 
   if (allowedRoles && !allowedRoles.includes(role) && !(realRole && allowedRoles.includes(realRole))) {

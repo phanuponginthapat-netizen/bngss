@@ -48,7 +48,7 @@ export function useUserDepartments() {
     ? ["academic", "student_affairs", "general_admin", "finance_personnel", "director_office"]
     : (q.data || []).map((d) => d.department);
 
-  const headOf = new Set((q.data || []).filter((d) => d.is_head).map((d) => d.department));
+  const headOf = new Set((q.data || []).filter((d) => d.is_head || d.dept_role === "head").map((d) => d.department));
   const roleByDept = new Map<SchoolDepartment, DeptRole>(
     (q.data || []).map((d) => [d.department, d.dept_role])
   );

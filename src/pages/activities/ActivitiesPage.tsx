@@ -25,8 +25,8 @@ const db = supabase as any;
 export default function ActivitiesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { role } = useUserRole();
-  const canManage = ["admin", "director", "teacher"].includes(role || "");
+  const { role, isObserver } = useUserRole();
+  const canManage = ["admin", "director", "teacher"].includes(role || "") && !isObserver;
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [cat, setCat] = useState("all");
@@ -97,6 +97,7 @@ export default function ActivitiesPage() {
 
   const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (!canManage) return;
     if (!form.title?.trim()) return toast.error("กรุณาระบุชื่อกิจกรรม");
     if (saving) return;
     setSaving(true);
@@ -132,6 +133,7 @@ export default function ActivitiesPage() {
   };
 
   const register = async (a: any) => {
+    if (isObserver) return;
     if (!myStudent?.id) return toast.error("บัญชีนี้ไม่ได้ผูกกับข้อมูลนักเรียน");
     const { error } = await db.from("activity_participants").insert({ activity_id: a.id, student_id: myStudent.id });
     if (error) return toast.error(saveErrorMessage(error));
@@ -141,6 +143,7 @@ export default function ActivitiesPage() {
   };
 
   const withdraw = async (a: any) => {
+    if (isObserver) return;
     const reg = myRegs.find((r: any) => r.activity_id === a.id);
     if (!reg) return;
     const ok = await swal.confirm({ title: "ยืนยันการยกเลิก?", text: "ต้องการยกเลิกการสมัครกิจกรรมนี้หรือไม่", danger: true });
@@ -213,7 +216,7 @@ export default function ActivitiesPage() {
                     onClick={() => navigate(`/dashboard/activities/${a.id}`)}>
                     <ClipboardList className="w-4 h-4 mr-1" /> รายละเอียด
                   </Button>
-                  {myStudent && (joined
+                  {!isObserver && myStudent && (joined
                     ? <Button size="sm" variant="ghost" onClick={() => withdraw(a)}>ยกเลิก</Button>
                     : a.registration_open && <Button size="sm" onClick={() => register(a)}>สมัคร</Button>)}
                 </div>

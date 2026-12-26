@@ -13,9 +13,9 @@ export default function GamesHubPage() {
       subtitle="คลังเกม · จัดการเกม · รหัส API — รวมในหน้าเดียว"
       icon={Gamepad2}
       tabs={[
-        { key: "store", label: "คลังเกม", icon: Gamepad2, Component: GamesStorePage },
-        { key: "admin", label: "จัดการเกม", icon: Settings, Component: GameHubAdminPage },
-        { key: "api-keys", label: "รหัส API", icon: KeyRound, Component: GameHubApiKeysPage },
+        { key: "store", label: "คลังเกม", icon: Gamepad2, Component: GamesStorePage, moduleKey: "games" },
+        { key: "admin", label: "จัดการเกม", icon: Settings, Component: GameHubAdminPage, roles: ["admin", "director", "teacher"], hideForObserver: true, moduleKey: "games" },
+        { key: "api-keys", label: "รหัส API", icon: KeyRound, Component: GameHubApiKeysPage, roles: ["admin", "director"], hideForObserver: true, moduleKey: "games" },
       ]}
     />
   );

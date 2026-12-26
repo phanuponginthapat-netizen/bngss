@@ -129,6 +129,90 @@ Deno.serve(async (req) => {
       return false;
     };
 
+    const canReadRequest = async (bucket: string, path: string, who: { userId: string | null; roles: string[] }): Promise<boolean> => {
+      if (canReadDriveObject(bucket, path, who.userId, who.roles)) return true;
+      if (bucket !== "homework-files" || !who.userId) return false;
+
+      const parts = path.split("/");
+      const prefix = parts[0];
+      if (!["worksheet-pdf", "tasks", "replies", "submissions", "rich-submissions", "worksheet-audio", "annotations"].includes(prefix)) {
+        return false;
+      }
+
+      // Resolve the caller's own student row (if student) and linked children (if parent).
+      const { data: stuRows, error: stuErr } = await supabaseAdmin
+        .from("students")
+        .select("id, auth_user_id, classroom_id, school_id")
+        .or(`auth_user_id.eq.${who.userId},parent_user_id.eq.${who.userId},parent_user_id_2.eq.${who.userId}`);
+      if (stuErr || !stuRows?.length) return false;
+
+      const myStudentIds = new Set(stuRows.map((s: any) => String(s.id)));
+      const myAuthUserIds = new Set<string>([who.userId]);
+      const myClassroomIds = new Set<string>();
+      const mySchoolIds = new Set<string>();
+      for (const s of stuRows as any[]) {
+        if (s.auth_user_id) myAuthUserIds.add(String(s.auth_user_id));
+        if (s.classroom_id) myClassroomIds.add(String(s.classroom_id));
+        if (s.school_id) mySchoolIds.add(String(s.school_id));
+      }
+
+      if (prefix === "submissions" || prefix === "rich-submissions") {
+        // Path format: <prefix>/<taskOrAssignmentId>/<ownerAuthUid>/...
+        const ownerUid = parts[2] || "";
+        return myAuthUserIds.has(ownerUid);
+      }
+      if (prefix === "worksheet-audio") {
+        // New format: worksheet-audio/<authUid>/...; legacy format: worksheet-audio/<studentId>/...
+        const ownerOrStudent = parts[1] || "";
+        return myAuthUserIds.has(ownerOrStudent) || myStudentIds.has(ownerOrStudent);
+      }
+      if (prefix === "annotations") {
+        // Format: annotations/<taskId>/<studentId>/<teacherUid>/...
+        const target = parts[2] || "";
+        return myStudentIds.has(target) || myAuthUserIds.has(target);
+      }
+      if (prefix === "worksheet-pdf") {
+        const { data: hws, error: hwErr } = await supabaseAdmin
+          .from("homework_assignments")
+          .select("classroom_id, school_id")
+          .eq("pdf_path", path)
+          .limit(20);
+        if (hwErr || !hws?.length) return false;
+        return (hws as any[]).some((h) =>
+          (h.classroom_id && myClassroomIds.has(String(h.classroom_id))) ||
+          (!h.classroom_id && (!h.school_id || mySchoolIds.has(String(h.school_id))))
+        );
+      }
+      if (prefix === "replies") {
+        const taskId = parts[1] || "";
+        if (!/^[0-9a-f-]{36}$/i.test(taskId)) return false;
+        const { data: task, error: tErr } = await supabaseAdmin
+          .from("task_assignments")
+          .select("classroom_id, assigned_to_student_id")
+          .eq("id", taskId)
+          .maybeSingle();
+        if (tErr || !task) return false;
+        if (task.assigned_to_student_id && myStudentIds.has(String(task.assigned_to_student_id))) return true;
+        return !task.assigned_to_student_id && !!task.classroom_id && myClassroomIds.has(String(task.classroom_id));
+      }
+      if (prefix === "tasks") {
+        // Teacher homework attachments referenced inside task_assignments.attachments JSONB.
+        const filters: string[] = [];
+        if (myStudentIds.size) filters.push(`assigned_to_student_id.in.(${[...myStudentIds].join(",")})`);
+        if (myClassroomIds.size) filters.push(`and(assigned_to_student_id.is.null,classroom_id.in.(${[...myClassroomIds].join(",")}))`);
+        if (!filters.length) return false;
+        const { data: tasks, error: tErr } = await supabaseAdmin
+          .from("task_assignments")
+          .select("attachments")
+          .eq("task_type", "homework")
+          .or(filters.join(","))
+          .limit(500);
+        if (tErr || !tasks?.length) return false;
+        return (tasks as any[]).some((t) => JSON.stringify(t.attachments ?? "").includes(path));
+      }
+      return false;
+    };
+
     // -------------------------------------------------------------
     // 0a. ACTION: UPLOAD (Inline <= 12 MB directly to Google Drive)
     // -------------------------------------------------------------
@@ -257,7 +341,7 @@ Deno.serve(async (req) => {
 
       const normPaths = rawPaths.map((p) => normalizeObjectPath(p));
       for (const p of normPaths) {
-        if (!canReadDriveObject(bucket, p, caller!.userId, caller!.roles)) {
+        if (!(await canReadRequest(bucket, p, caller!))) {
           return json({ error: "Forbidden" }, 403);
         }
       }
@@ -402,7 +486,7 @@ Deno.serve(async (req) => {
           if (!hasValidSig) {
             const who = await resolveCallerUser(req, supabaseAdmin);
             if (!who.userId) return json({ error: "Sign-in required" }, 401);
-            if (!canReadDriveObject(normBucket, normPath, who.userId, who.roles)) {
+            if (!(await canReadRequest(normBucket, normPath, who))) {
               return json({ error: "Forbidden" }, 403);
             }
           }

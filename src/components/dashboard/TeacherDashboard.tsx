@@ -55,6 +55,8 @@ import AttachmentUploader from "@/components/homework/AttachmentUploader";
 import { type Attachment } from "@/lib/homeworkStorage";
 import { notify } from "@/lib/notify";
 import { Loader2 } from "lucide-react";
+import { IdCardPhoto } from "@/components/IdCardPhoto";
+import { resolveStorageUrl } from "@/lib/storageUrl";
 
 interface SubjectItem {
   id: string;
@@ -771,6 +773,7 @@ const TeacherDashboard = () => {
                 navigate={navigate}
                 personnelId={myPersonnel?.id}
                 userId={userId}
+                teacherName={displayName || undefined}
               />
             </TabsContent>
           ))}
@@ -914,8 +917,8 @@ const HomeroomTabContent = ({ data, navigate }: { data: any; navigate: any }) =>
 };
 
 /* ── Subject Tab Content (with homework assignment) ── */
-const SubjectTabContent = ({ subject, enrollmentCount, schedules, navigate, personnelId, userId }: {
-  subject: any; enrollmentCount: number; schedules: any[]; navigate: any; personnelId?: string; userId?: string | null;
+const SubjectTabContent = ({ subject, enrollmentCount, schedules, navigate, personnelId, userId, teacherName }: {
+  subject: any; enrollmentCount: number; schedules: any[]; navigate: any; personnelId?: string; userId?: string | null; teacherName?: string;
 }) => {
   const qc = useQueryClient();
   const { currentAcademicYear, currentSemester, periods, isReady: termReady } = useAcademicYear();
@@ -1157,7 +1160,7 @@ const SubjectTabContent = ({ subject, enrollmentCount, schedules, navigate, pers
                   }`}>
                     ส่งแล้ว {hw._submitted}/{hw._count}
                   </Badge>
-                  <HomeworkSubmissionsDialog title={hw.title} ids={hw._ids} />
+                  <HomeworkSubmissionsDialog title={hw.title} ids={hw._ids} teacherName={teacherName} />
                 </div>
               ))}
             </div>
@@ -1223,39 +1226,138 @@ const QuickLink = ({ icon: Icon, label, value, color, onClick }: QuickLinkProps)
 /* ── Homework submissions viewer / grader / annotator ── */
 const isImageUrl = (u?: string | null) => !!u && /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(u);
 
-const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[] }) => {
+const PrivateSubmissionLink = ({ path }: { path: string }) => {
+  const [busy, setBusy] = useState(false);
+  const openFile = async () => {
+    setBusy(true);
+    try {
+      const resolved = await resolveStorageUrl("homework-files", path);
+      window.open(resolved, "_blank", "noopener,noreferrer");
+    } catch (e: any) {
+      toast.error(e?.message || "เปิดไฟล์ที่แนบไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs text-primary underline" disabled={busy} onClick={openFile}>
+      {busy ? "กำลังเปิดไฟล์..." : "📎 ดูไฟล์ที่แนบ"}
+    </Button>
+  );
+};
+
+const HomeworkSubmissionsDialog = ({ title, ids, teacherName }: { title: string; ids: string[]; teacherName?: string }) => {
   const qc = useQueryClient();
   const { userId } = useUserRole();
   const [open, setOpen] = useState(false);
-  const [annotateFor, setAnnotateFor] = useState<{ id: string; url: string; existing: string | null } | null>(null);
+  const [annotateFor, setAnnotateFor] = useState<{ id: string; studentId: string | null; url: string; existing: string | null } | null>(null);
 
-  const { data: subs = [] } = useQuery({
+  const { data: subs = [], isError, refetch } = useQuery({
     queryKey: ["hw_submissions", ids.join(",")],
     enabled: open && ids.length > 0,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("task_assignments")
-        .select("id, title, description, due_date, submission_text, submission_file_url, annotated_file_url, submitted_at, grade, feedback, status, assigned_to_student_id, replies, students:assigned_to_student_id(prefix, first_name, last_name, student_code)")
+        .select("id, title, description, due_date, max_score, submission_text, submission_file_url, annotated_file_url, submitted_at, grade, feedback, status, assigned_to_student_id, replies, submissions, subjects(name_th, code), students:assigned_to_student_id(prefix, first_name, last_name, student_code, auth_user_id)")
         .in("id", ids)
         .order("submitted_at", { ascending: false, nullsFirst: false });
+      if (error) throw error;
       return data || [];
     },
   });
 
-  const saveGrade = async (id: string, grade: string, feedback: string) => {
-    const g = grade === "" ? null : Number(grade);
-    if (grade !== "" && Number.isNaN(g)) { toast.error("คะแนนไม่ถูกต้อง"); return; }
-    const { error } = await supabase.from("task_assignments").update({ grade: g, feedback: feedback || null }).eq("id", id);
+  const saveGrade = async (sub: any, grade: string, feedback: string) => {
+    const trimmedGrade = grade.trim();
+    const g = trimmedGrade === "" ? null : Number(trimmedGrade);
+    if (trimmedGrade !== "" && (!Number.isFinite(g) || (g as number) < 0)) {
+      toast.error("คะแนนต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป");
+      return;
+    }
+    const maxScore = sub.max_score != null ? Number(sub.max_score) : null;
+    if (g !== null && maxScore !== null && maxScore > 0 && g > maxScore) {
+      toast.error(`ห้ามให้คะแนนเกินคะแนนเต็ม (${maxScore})`);
+      return;
+    }
+    const now = new Date().toISOString();
+    const cleanFeedback = feedback.trim() || null;
+    const updatePayload: {
+      grade: number | null;
+      feedback: string | null;
+      status: string;
+      submissions?: Record<string, any>;
+    } = {
+      grade: g,
+      feedback: cleanFeedback,
+      status: "graded",
+    };
+    if (sub.assigned_to_student_id) {
+      const rawSubs = sub.submissions && typeof sub.submissions === "object" ? sub.submissions : {};
+      const prev = rawSubs[sub.assigned_to_student_id] || {};
+      const entry = {
+        at: now,
+        by: "teacher",
+        action: "graded",
+        grade: g ?? undefined,
+        feedback: cleanFeedback ?? undefined,
+      };
+      updatePayload.submissions = {
+        ...rawSubs,
+        [sub.assigned_to_student_id]: {
+          ...prev,
+          status: "graded",
+          submitted_at: prev.submitted_at || sub.submitted_at || now,
+          grade: g,
+          feedback: cleanFeedback ?? undefined,
+          graded_at: now,
+          history: [...(Array.isArray(prev.history) ? prev.history : []), entry],
+        },
+      };
+    }
+    const { error } = await supabase
+      .from("task_assignments")
+      .update(updatePayload)
+      .eq("id", sub.id)
+      .select("id")
+      .single();
     if (error) { toast.error(saveErrorMessage(error)); return; }
     toast.success("บันทึกคะแนนแล้ว");
     qc.invalidateQueries({ queryKey: ["hw_submissions"] });
     qc.invalidateQueries({ queryKey: ["subject_homework"] });
+    qc.invalidateQueries({ queryKey: ["homework-list"] });
+    const studentUid = sub.students?.auth_user_id;
+    if (studentUid) {
+      const subj = sub.subjects?.name_th || sub.subjects?.code || "วิชา";
+      try {
+        await notify({
+          user_ids: [studentUid],
+          title: `✅ ครูตรวจการบ้าน: ${sub.title || title}`,
+          body: `${subj} · คะแนน ${g ?? "-"}${cleanFeedback ? ` — ${cleanFeedback}` : ""}`,
+          type: "homework_graded",
+          severity: "info",
+          reference_id: sub.id,
+          reference_type: "task_assignments",
+          url: "/dashboard/homework",
+          channels: ["in_app", "push", "line"],
+          dedup_key: `hw-grade-${sub.id}-${sub.assigned_to_student_id || "row"}`,
+        });
+      } catch (e) {
+        console.warn("dashboard grade notify failed", e);
+        toast.warning("บันทึกคะแนนแล้ว แต่ส่งแจ้งเตือนนักเรียนไม่สำเร็จ");
+      }
+    }
   };
 
   const saveAnnotated = async (id: string, url: string) => {
-    const { error } = await supabase.from("task_assignments").update({ annotated_file_url: url }).eq("id", id);
+    const { error } = await supabase
+      .from("task_assignments")
+      .update({ annotated_file_url: url })
+      .eq("id", id)
+      .select("id")
+      .single();
     if (error) { toast.error(saveErrorMessage(error)); return; }
     qc.invalidateQueries({ queryKey: ["hw_submissions"] });
+    qc.invalidateQueries({ queryKey: ["subject_homework"] });
+    qc.invalidateQueries({ queryKey: ["homework-list"] });
   };
 
   const detail = subs[0];
@@ -1275,7 +1377,12 @@ const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[
               {detail.due_date && <p className="text-xs font-medium text-foreground">กำหนดส่ง {new Date(detail.due_date).toLocaleDateString("th-TH")}</p>}
             </div>
           )}
-          {subs.length === 0 ? (
+          {isError ? (
+            <div role="alert" className="py-6 text-center space-y-2">
+              <p className="text-sm text-destructive">โหลดรายการส่งการบ้านไม่สำเร็จ</p>
+              <Button size="sm" variant="outline" onClick={() => refetch()}>ลองใหม่</Button>
+            </div>
+          ) : subs.length === 0 ? (
             <p className="text-sm text-muted-foreground py-6 text-center">ยังไม่มีนักเรียนคนใดส่งงาน</p>
           ) : (
             <div className="space-y-3">
@@ -1297,20 +1404,22 @@ const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[
                     {displayUrl && (
                       <div className="space-y-1">
                         {isImageUrl(displayUrl) ? (
-                          <img src={displayUrl} alt="submission" className="max-h-72 rounded border border-border object-contain bg-muted/30" />
+                          <div className="h-72 w-full max-w-full rounded border border-border overflow-hidden bg-muted/30">
+                            <IdCardPhoto url={displayUrl} bucket="homework-files" name="submission" fit="contain" />
+                          </div>
                         ) : (
-                          <a href={displayUrl} target="_blank" rel="noreferrer" className="text-xs text-primary underline">📎 ดูไฟล์ที่แนบ</a>
+                          <PrivateSubmissionLink path={displayUrl} />
                         )}
                         {s.annotated_file_url && <p className="text-[10px] text-success">✓ ตรวจแล้ว (แสดงรูปที่ครูตรวจ)</p>}
                       </div>
                     )}
                     {canAnnotate && (
-                      <Button size="sm" variant="outline" onClick={() => setAnnotateFor({ id: s.id, url: s.submission_file_url, existing: s.annotated_file_url })}>
+                      <Button size="sm" variant="outline" onClick={() => setAnnotateFor({ id: s.id, studentId: s.assigned_to_student_id || null, url: s.submission_file_url, existing: s.annotated_file_url })}>
                         🖍️ {s.annotated_file_url ? "แก้ไขการตรวจ" : "ตรวจรูป (ขีด / วง / ใส่ข้อความ)"}
                       </Button>
                     )}
                     {s.submitted_at && (
-                      <GradeRow id={s.id} grade={s.grade ?? ""} feedback={s.feedback ?? ""} onSave={saveGrade} />
+                      <GradeRow sub={s} grade={s.grade ?? ""} feedback={s.feedback ?? ""} onSave={saveGrade} />
                     )}
                     <div className="pt-2 border-t border-border/50">
                       <p className="text-[10px] text-muted-foreground mb-1">ตอบกลับ (เห็นได้ทั้งครูและนักเรียน)</p>
@@ -1319,8 +1428,8 @@ const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[
                         replies={(s.replies || []) as any}
                         currentUserId={userId}
                         currentRole="teacher"
-                        currentName="ครู"
-                        invalidateKeys={[["hw_submissions"], ["student_dashboard"]]}
+                        currentName={teacherName || "ครู"}
+                        invalidateKeys={[["hw_submissions"], ["student_dashboard"], ["homework-list"]]}
                         compact
                       />
                     </div>
@@ -1337,6 +1446,8 @@ const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[
           onOpenChange={(v) => { if (!v) setAnnotateFor(null); }}
           imageUrl={annotateFor.url}
           initialAnnotatedUrl={annotateFor.existing}
+          taskId={annotateFor.id}
+          studentId={annotateFor.studentId}
           onSaved={(url) => saveAnnotated(annotateFor.id, url)}
         />
       )}
@@ -1344,23 +1455,24 @@ const HomeworkSubmissionsDialog = ({ title, ids }: { title: string; ids: string[
   );
 };
 
-const GradeRow = ({ id, grade, feedback, onSave }: {
-  id: string; grade: number | string; feedback: string;
-  onSave: (id: string, grade: string, feedback: string) => void;
+const GradeRow = ({ sub, grade, feedback, onSave }: {
+  sub: any; grade: number | string; feedback: string;
+  onSave: (sub: any, grade: string, feedback: string) => void;
 }) => {
   const [g, setG] = useState<string>(grade === null ? "" : String(grade));
   const [f, setF] = useState<string>(feedback || "");
+  const maxScore = sub.max_score != null && Number(sub.max_score) > 0 ? Number(sub.max_score) : undefined;
   return (
     <div className="flex flex-col md:flex-row gap-2 items-stretch md:items-end pt-2 border-t border-border/50">
       <div className="flex-1">
-        <Label className="text-[10px]">คะแนน</Label>
-        <Input type="number" step="0.01" value={g} onChange={(e) => setG(e.target.value)} placeholder="เช่น 10" className="h-8" />
+        <Label className="text-[10px]">คะแนน{maxScore != null ? ` (เต็ม ${maxScore})` : ""}</Label>
+        <Input type="number" min={0} max={maxScore} step="0.01" value={g} onChange={(e) => setG(e.target.value)} placeholder="เช่น 10" className="h-8" />
       </div>
       <div className="flex-[2]">
         <Label className="text-[10px]">คำแนะนำ</Label>
         <Input value={f} onChange={(e) => setF(e.target.value)} placeholder="ความเห็นถึงนักเรียน" className="h-8" />
       </div>
-      <Button size="sm" onClick={() => onSave(id, g, f)}>บันทึกคะแนน</Button>
+      <Button size="sm" onClick={() => onSave(sub, g, f)}>บันทึกคะแนน</Button>
     </div>
   );
 };

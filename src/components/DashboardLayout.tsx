@@ -367,14 +367,15 @@ const DashboardLayout = () => {
             <EnablePushBanner />
             <ObserverBanner />
             <ErrorBoundary label="DashboardContent">
-              <ModuleGuard />
-              <NotificationHighlightScroller />
-              <WorkAreaBreadcrumb />
-              <div key={location.pathname} className="animate-fade-in-up">
-                <Suspense fallback={<ModuleLoader />}>
-                  <Outlet />
-                </Suspense>
-              </div>
+              <ModuleGuard>
+                <NotificationHighlightScroller />
+                <WorkAreaBreadcrumb />
+                <div key={location.pathname} className="animate-fade-in-up">
+                  <Suspense fallback={<ModuleLoader />}>
+                    <Outlet />
+                  </Suspense>
+                </div>
+              </ModuleGuard>
             </ErrorBoundary>
 
           </div>

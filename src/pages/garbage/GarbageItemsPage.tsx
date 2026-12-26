@@ -93,8 +93,8 @@ export default function GarbageItemsPage() {
   const [editReward, setEditReward] = useState<Reward | null>(null);
   const [openItem, setOpenItem] = useState(false);
   const [openReward, setOpenReward] = useState(false);
-  const { role } = useUserRole();
-  const canEdit = role === "admin" || role === "director" || role === "teacher";
+  const { role, isObserver } = useUserRole();
+  const canEdit = (role === "admin" || role === "director" || role === "teacher") && !isObserver;
 
   const load = async () => {
     const [{ data: i }, { data: r }] = await Promise.all([

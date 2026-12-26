@@ -12,11 +12,11 @@ import ModuleLoader from "@/components/ModuleLoader";
 export default function WorkAreaPage() {
   const { area } = useParams();
   const { lang } = useLanguage();
-  const { role, loading } = useUserRole();
+  const { role, isObserver, loading } = useUserRole();
   const { isModuleEnabled } = useModuleToggles();
   const [search, setSearch] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const current = visibleWorkAreas(buildWorkAreas(lang), role, isModuleEnabled).find(a => a.key === area);
+  const current = visibleWorkAreas(buildWorkAreas(lang), role, isModuleEnabled, isObserver).find(a => a.key === area);
   if (loading) return <ModuleLoader />;
   if (!current) return <div className="py-12 text-center"><h1 className="text-xl font-semibold">ไม่พบงานที่เปิดใช้งานสำหรับบัญชีนี้</h1><Button asChild variant="link"><Link to="/dashboard">กลับหน้าหลัก</Link></Button></div>;
   const query = search.trim().toLowerCase();

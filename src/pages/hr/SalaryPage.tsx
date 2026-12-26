@@ -26,8 +26,9 @@ const DECORATION_TYPES = ["บ.ม.", "บ.ช.", "ท.ม.", "ท.ช.", "ต.�
 const SalaryPage = () => {
   const { lang } = useLanguage();
   const qc = useQueryClient();
-  const { role, userId, isAdmin, isDirector } = useUserRole();
-  const canManageAll = isAdmin || isDirector;
+  const { role, userId, isAdmin, isDirector, isObserver } = useUserRole();
+  const canManageAll = (isAdmin || isDirector) && !isObserver;
+  const canWrite = !isObserver;
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [personnelId, setPersonnelId] = useState("");
@@ -86,7 +87,7 @@ const SalaryPage = () => {
   });
 
   const handleAdd = async () => {
-    if (saving) return;
+    if (!canWrite || saving) return;
     const targetPersonnelId = canManageAll ? personnelId : myPersonnel?.id;
     if (!targetPersonnelId || !baseSalary) { toast.error("กรุณากรอกข้อมูลให้ครบ"); return; }
     const base = safeNum(baseSalary, 0);
@@ -114,6 +115,7 @@ const SalaryPage = () => {
   };
 
   const handleDelete = async (id: string) => {
+    if (!canWrite) return;
     const ok = await swal.confirm({ title: "ต้องการลบรายการเงินเดือนนี้หรือไม่?", danger: true });
     if (!ok) return;
     const { error } = await supabase.from("salary_records").delete().eq("id", id);
@@ -149,6 +151,7 @@ const SalaryPage = () => {
             {canManageAll ? "จัดการการเลื่อนขั้นเงินเดือนและเสนอขอเครื่องราชอิสริยาภรณ์" : "ดูข้อมูลเงินเดือนและบันทึกข้อมูลของตนเอง"}
           </p>
         </div>
+        {canWrite && (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild><Button><Plus className="w-4 h-4 mr-2" />บันทึกเงินเดือน</Button></DialogTrigger>
           <DialogContent className="sm:max-w-lg">
@@ -204,6 +207,7 @@ const SalaryPage = () => {
             </div>
           </DialogContent>
         </Dialog>
+        )}
       </div>
 
       <Card><CardContent className="p-0">
@@ -217,7 +221,7 @@ const SalaryPage = () => {
             <TableHead className="text-right">รวมสุทธิ</TableHead>
             <TableHead>ขั้น</TableHead>
             <TableHead>เครื่องราชฯ</TableHead>
-            <TableHead></TableHead>
+            {canWrite && <TableHead></TableHead>}
           </TableRow></TableHeader>
           <TableBody>
             {records.map((r: any) => (
@@ -230,10 +234,10 @@ const SalaryPage = () => {
                 <TableCell className="text-right font-mono font-bold">฿{formatMoney(Number(r.net_salary))}</TableCell>
                 <TableCell>{r.salary_step || "-"}</TableCell>
                 <TableCell>{r.decoration_request ? <Badge variant="outline" className="gap-1"><Award className="w-3 h-3" />{r.decoration_request}</Badge> : "-"}</TableCell>
-                <TableCell><Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)}><Trash2 className="w-4 h-4 text-destructive" /></Button></TableCell>
+                {canWrite && <TableCell><Button variant="ghost" size="sm" onClick={() => handleDelete(r.id)}><Trash2 className="w-4 h-4 text-destructive" /></Button></TableCell>}
               </TableRow>
             ))}
-            {records.length === 0 && <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">ไม่มีข้อมูล</TableCell></TableRow>}
+            {records.length === 0 && <TableRow><TableCell colSpan={canWrite ? 9 : 8} className="text-center py-8 text-muted-foreground">ไม่มีข้อมูล</TableCell></TableRow>}
           </TableBody>
         </Table>
       </CardContent></Card>

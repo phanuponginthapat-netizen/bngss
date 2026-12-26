@@ -152,6 +152,7 @@ export function isOwnedByUser(path: string, userId: string): boolean {
   return (
     parts[0] === userId ||
     parts[1] === userId ||
+    (parts.length >= 4 && ["submissions", "rich-submissions", "replies", "worksheet-audio"].includes(parts[0]) && parts[2] === userId) ||
     path.includes(`student-${userId}`) ||
     path.includes(`/${userId}-`)
   );
@@ -162,7 +163,7 @@ export function canReadDriveObject(bucket: string, path: string, userId: string 
   if (!userId) return false;
   if (roles.some((r) => r === "admin" || r === "director")) return true;
   if (bucket === "backups" || bucket === "cold-archive" || bucket === "database_export_03_12_26") return false;
-  if (roles.includes("teacher")) return true;
+  if (roles.includes("teacher") || roles.includes("observer")) return true;
   if (isOwnedByUser(path, userId)) return true;
   if (STAFF_ONLY_READ_BUCKETS.has(bucket)) return false;
   if (bucket === "homework-files") {

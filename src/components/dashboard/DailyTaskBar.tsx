@@ -13,7 +13,7 @@ const SuperAppShortcuts = lazy(() => import("@/components/dashboard/SuperAppShor
 const BrowserShortcutsGrid = lazy(() => import("@/components/browser/BrowserShortcutsGrid"));
 
 export default function DailyTaskBar() {
-  const { role } = useUserRole();
+  const { role, isObserver } = useUserRole();
   const { lang } = useLanguage();
   const { isModuleEnabled } = useModuleToggles();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -25,7 +25,7 @@ export default function DailyTaskBar() {
     { title: "ยื่นใบลา", url: "/dashboard/student/leave", icon: FileText },
     { title: "สุขภาพ", url: "/dashboard/student/health-trend", icon: Heart },
     { title: "กล่องข้อความ", url: "/dashboard/inbox", icon: Inbox },
-  ].filter(item => isModuleEnabled(getModuleKeyForPath(item.url))) : priorityTasks(role, lang, isModuleEnabled);
+  ].filter(item => isModuleEnabled(getModuleKeyForPath(item.url))) : priorityTasks(role, lang, isModuleEnabled, isObserver);
   if (!items.length) return null;
   return <section data-tour="taskbar" className="border-b border-border pb-4">
     <div className="mb-3 flex items-center justify-between gap-2">

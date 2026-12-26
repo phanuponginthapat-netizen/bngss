@@ -168,7 +168,7 @@ export default function MyDrivePage() {
   const [testingConnection, setTestingConnection] = useState(false);
 
   const currentFolder = breadcrumb[breadcrumb.length - 1];
-  const canManageDrive = realRole === "admin" || role === "admin";
+  const canManageDrive = role === "admin" && realRole === "admin";
   const currentTab = canManageDrive ? activeTab : "files";
 
   // Load connection state

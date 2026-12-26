@@ -98,7 +98,7 @@ function orderChatRows(rows: ChatLogRow[]): Msg[] {
 
 export default function AiChatBubble() {
   const bot = useAiBotSettings();
-  const { role: userRole } = useUserRole();
+  const { role: userRole, isObserver } = useUserRole();
   const greetingMsg: Msg = useMemo(() => ({ role: "assistant", content: bot.greeting }), [bot.greeting]);
   const [open, setOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -1044,9 +1044,15 @@ export default function AiChatBubble() {
               })}
               {!busy && !input && messages[messages.length - 1]?.role !== "user" && (
                 <div className="flex flex-wrap gap-1.5 pt-1" aria-label="งานที่ผู้ช่วยทำได้">
-                  {(["teacher","admin","director","staff"].includes(userRole||"")
-                    ? ["ช่วยร่างหนังสือราชการเรื่อง ", "ช่วยสรุปรายงานต่อไปนี้ให้กระชับ: ", "ช่วยร่างประกาศโรงเรียนเรื่อง ", "ช่วยเขียนข้อความแจ้งผู้ปกครองทาง LINE เรื่อง "]
-                    : userRole==="parent" ? ["ลูกมีการบ้านค้างไหม", "ลูกมาเรียนครบไหมสัปดาห์นี้"] : ["ช่วยอธิบายบทเรียนเรื่อง ", "ช่วยสรุปเนื้อหาต่อไปนี้: "]
+                  {(isObserver
+                    ? ["ช่วยสรุปข้อมูลต่อไปนี้ให้กระชับ: ", "ช่วยอธิบายคำศัพท์หรือแนวคิดเรื่อง "]
+                    : ["teacher", "admin", "director"].includes(userRole || "")
+                      ? ["ช่วยร่างหนังสือราชการเรื่อง ", "ช่วยสรุปรายงานต่อไปนี้ให้กระชับ: ", "ช่วยร่างประกาศโรงเรียนเรื่อง ", "ช่วยเขียนข้อความแจ้งผู้ปกครองทาง LINE เรื่อง "]
+                      : userRole === "parent"
+                        ? ["ลูกมีการบ้านค้างไหม", "ลูกมาเรียนครบไหมสัปดาห์นี้"]
+                        : userRole === "alumni"
+                          ? ["ช่วยสรุปข่าวสารหรือข้อความต่อไปนี้: ", "ช่วยร่างข้อความแนะนำตัวหรือติดต่อโรงเรียนเรื่อง "]
+                          : ["ช่วยอธิบายบทเรียนเรื่อง ", "ช่วยสรุปเนื้อหาต่อไปนี้: "]
                   ).map((p) => (
                     <button key={p} type="button" onClick={() => setInput(p)}
                       className="text-xs rounded-full border bg-card px-3 py-1.5 text-foreground hover:bg-muted hover:border-primary/40 transition-colors">
@@ -1092,10 +1098,10 @@ export default function AiChatBubble() {
               <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={generateImage} title="สร้างภาพด้วยเครดิต Lovable AI" disabled={busy || !input.trim()}>
                 <Sparkles className="w-4 h-4 text-amber-500" />
               </Button>
-              {["teacher","admin","director"].includes(userRole||"") && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("worksheet")} aria-label="สร้างใบงาน" title="สร้างใบงาน" disabled={busy}><FileText className="w-3.5 h-3.5 text-sky-600" /></Button>}
-              {["teacher","admin","director"].includes(userRole||"") && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("lesson")} aria-label="สร้างแผนการสอน" title="สร้างแผนการสอน" disabled={busy}><BookOpen className="w-3.5 h-3.5 text-emerald-600" /></Button>}
-              {(["teacher","admin","director","student"].includes(userRole||"")) && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("quiz")} aria-label="สร้างข้อสอบ" title="สร้างข้อสอบ" disabled={busy}><ClipboardCheck className="w-3.5 h-3.5 text-violet-600" /></Button>}
-              <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("grades")} aria-label="สรุปผลการเรียน" title="สรุปผลการเรียนจากข้อมูลที่ให้" disabled={busy}><GraduationCap className="w-3.5 h-3.5 text-amber-600" /></Button>
+              {!isObserver && ["teacher","admin","director"].includes(userRole||"") && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("worksheet")} aria-label="สร้างใบงาน" title="สร้างใบงาน" disabled={busy}><FileText className="w-3.5 h-3.5 text-sky-600" /></Button>}
+              {!isObserver && ["teacher","admin","director"].includes(userRole||"") && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("lesson")} aria-label="สร้างแผนการสอน" title="สร้างแผนการสอน" disabled={busy}><BookOpen className="w-3.5 h-3.5 text-emerald-600" /></Button>}
+              {!isObserver && ["teacher","admin","director","student"].includes(userRole||"") && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("quiz")} aria-label="สร้างข้อสอบ" title="สร้างข้อสอบ" disabled={busy}><ClipboardCheck className="w-3.5 h-3.5 text-violet-600" /></Button>}
+              {!isObserver && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={()=> setActiveTool("grades")} aria-label="สรุปผลการเรียน" title="สรุปผลการเรียนจากข้อมูลที่ให้" disabled={busy}><GraduationCap className="w-3.5 h-3.5 text-amber-600" /></Button>}
               <Input
                 ref={inputRef}
                 value={input}

@@ -13,9 +13,9 @@ export default function CommunicationsHubPage() {
       subtitle="Google Chat · LINE OA · Social Wall — จัดการที่เดียว"
       icon={Share2}
       tabs={[
-        { key: "webhooks", label: "Webhooks (Google Chat/LINE)", icon: MessageSquare, Component: WebhookManagementPage },
-        { key: "line", label: "บัญชี LINE OA", icon: MessageSquare, Component: LineSettingsPage },
-        { key: "social", label: "Social Wall (Facebook)", icon: MessageSquare, Component: SocialFeedPage },
+        { key: "webhooks", label: "Webhooks (Google Chat/LINE)", icon: MessageSquare, Component: WebhookManagementPage, roles: ["admin", "director"], hideForObserver: true, moduleKey: "google_chat" },
+        { key: "line", label: "บัญชี LINE OA", icon: MessageSquare, Component: LineSettingsPage, roles: ["admin", "director"], hideForObserver: true, moduleKey: "line" },
+        { key: "social", label: "Social Wall (Facebook)", icon: MessageSquare, Component: SocialFeedPage, roles: ["admin", "director"], moduleKey: "social_feed" },
       ]}
     />
   );

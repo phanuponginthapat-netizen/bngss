@@ -25,6 +25,49 @@ declare global {
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const SUPABASE_PATH_RE = /\/(rest|storage|functions)\/v1\//;
+const STORAGE_TIER_PATH_RE = /\/functions\/v1\/storage-tier\/?$/;
+const READ_ONLY_STORAGE_TIER_ACTIONS = new Set(["signed_url", "fetch", "head", "list"]);
+
+async function isReadOnlyStorageTierRequest(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  url: string,
+  method: string,
+): Promise<boolean> {
+  if (method !== "POST") return false;
+  let pathname = "";
+  try {
+    pathname = new URL(url, window.location.origin).pathname;
+  } catch {
+    return false;
+  }
+  if (!STORAGE_TIER_PATH_RE.test(pathname)) return false;
+
+  let rawBody: string | null = null;
+  if (typeof init?.body === "string") {
+    rawBody = init.body;
+  } else if (init?.body === undefined && input instanceof Request) {
+    try {
+      rawBody = await input.clone().text();
+    } catch {
+      return false;
+    }
+  }
+  if (!rawBody) return false;
+
+  try {
+    const parsed = JSON.parse(rawBody);
+    return (
+      !!parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      typeof parsed.action === "string" &&
+      READ_ONLY_STORAGE_TIER_ACTIONS.has(parsed.action)
+    );
+  } catch {
+    return false;
+  }
+}
 
 let lastNotifiedAt = 0;
 function notifyBlocked(url: string, method: string) {
@@ -77,6 +120,9 @@ function installOnce() {
             : input.url;
 
       if (SUPABASE_PATH_RE.test(url)) {
+        if (await isReadOnlyStorageTierRequest(input, init, url, method)) {
+          return origFetch(input, init);
+        }
         notifyBlocked(url, method);
         return new Response(
           JSON.stringify({

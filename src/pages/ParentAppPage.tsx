@@ -31,6 +31,7 @@ import { todayBangkok, addDaysBkkISO } from "@/lib/dateBE";
 import { useAcademicYear } from "@/hooks/useAcademicYear";
 import { calculateGPA } from "@/lib/gradeUtils";
 import { parentAttendanceStatus } from "@/lib/parentAttendance";
+import { familyHomeworkScore, familyHomeworkStatus } from "@/lib/homeworkFamilyStatus";
 import { motion } from "framer-motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -113,6 +114,7 @@ type ChildBundle = {
   loading: boolean;
   attendanceError?: string;
   scoresError?: string;
+  homeworkError?: string;
 };
 
 // ---------- Helpers ----------
@@ -332,10 +334,10 @@ export default function ParentAppPage() {
           .from("homework_assignments")
           .select("id, title, description, due_date, subject_id, classroom_id, total_score, subjects(name_th, code)")
           .eq("classroom_id", child.classroom_id)
-          .gte("due_date", since)
-          .order("due_date", { ascending: false })
+          .or(`due_date.gte.${since},due_date.is.null`)
+          .order("due_date", { ascending: false, nullsFirst: false })
           .limit(15)
-      : Promise.resolve({ data: [], error: null } as unknown as { data: HomeworkRow[] | null });
+      : Promise.resolve({ data: [], error: null } as unknown as { data: HomeworkRow[] | null; error: null });
 
     // 0 ร มส status — grade_remediation where student_id = child.id and status != 'ผ่าน'
     const remediationPromise = (supabase as any)
@@ -369,28 +371,50 @@ export default function ParentAppPage() {
     const attendance = attRes.status === "fulfilled" ? ((attRes.value.data as unknown as AttendanceRow[]) ?? []) : [];
     const scoresError = scoresRes.status === "rejected" || (scoresRes.status === "fulfilled" && scoresRes.value.error) ? "อ่านคะแนนไม่สำเร็จ กรุณาลองใหม่" : undefined;
     const scores = scoresRes.status === "fulfilled" ? ((scoresRes.value.data as unknown as ScoreRow[]) ?? []) : [];
+    let homeworkError: string | undefined;
     let homework: HomeworkRow[] = [];
-    if (hwAssignRes.status === "fulfilled" && hwAssignRes.value.data && (hwAssignRes.value.data as unknown[]).length > 0) {
-      homework = (hwAssignRes.value.data as unknown as HomeworkRow[]).map((h) => ({ ...h, title: h.title || "การบ้าน" }));
-      // Read-only submission status + score for this child (parents can view, never submit)
-      const { data: subs, error: subErr } = await supabase
-        .from("homework_submissions")
-        .select("assignment_id, status, score, final_score, submitted_at, graded_at")
-        .eq("student_id", child.id)
-        .in("assignment_id", homework.map((h) => h.id));
-      if (subErr) throw subErr;
-      const byId = new Map((subs ?? []).map((s) => [s.assignment_id, s]));
-      homework = homework.map((h) => {
-        const s = byId.get(h.id);
-        return {
-          ...h,
-          submission: s
-            ? { status: s.status, score: (s.final_score ?? s.score) as number | null, submitted_at: s.submitted_at, graded_at: s.graded_at }
-            : null,
-        };
-      });
-    } else if (hwTaskRes.status === "fulfilled" && hwTaskRes.value.data) {
-      homework = hwTaskRes.value.data as unknown as HomeworkRow[];
+    if (
+      hwAssignRes.status === "rejected" ||
+      hwTaskRes.status === "rejected" ||
+      (hwAssignRes.status === "fulfilled" && (hwAssignRes.value as any).error) ||
+      (hwTaskRes.status === "fulfilled" && (hwTaskRes.value as any).error)
+    ) {
+      homeworkError = "อ่านรายการการบ้านไม่สำเร็จ กรุณาลองใหม่";
+    } else {
+      let assignRows: HomeworkRow[] = ((hwAssignRes.value.data as unknown as HomeworkRow[]) ?? []).map((h) => ({ ...h, title: h.title || "การบ้าน" }));
+      if (assignRows.length > 0) {
+        // Read-only submission status + confirmed score for this child (parents can view, never submit)
+        const { data: subs, error: subErr } = await supabase
+          .from("homework_submissions")
+          .select("assignment_id, status, score, final_score, submitted_at, graded_at")
+          .eq("student_id", child.id)
+          .in("assignment_id", assignRows.map((h) => h.id));
+        if (subErr) {
+          homeworkError = "อ่านสถานะการส่งใบงานไม่สำเร็จ กรุณาลองใหม่";
+        } else {
+          const byId = new Map((subs ?? []).map((s) => [s.assignment_id, s]));
+          assignRows = assignRows.map((h) => {
+            const s = byId.get(h.id);
+            return {
+              ...h,
+              submission: s
+                ? { status: s.status, score: familyHomeworkScore(s), submitted_at: s.submitted_at, graded_at: s.graded_at }
+                : null,
+            };
+          });
+        }
+      }
+      if (!homeworkError) {
+        const taskRows: HomeworkRow[] = ((hwTaskRes.value.data as unknown as HomeworkRow[]) ?? []).map((t) => ({ ...t, title: t.title || "การบ้าน" }));
+        const seen = new Set<string>();
+        for (const item of [...assignRows, ...taskRows]) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            homework.push(item);
+          }
+        }
+        homework.sort((a, b) => (a.due_date || "9999-12-31").localeCompare(b.due_date || "9999-12-31"));
+      }
     }
     const remediation: RemediationRow[] = remRes.status === "fulfilled" ? ((remRes.value.data as unknown as RemediationRow[]) ?? []) : [];
     if (incRes.status === "fulfilled" && incRes.value.data) {
@@ -409,7 +433,7 @@ export default function ParentAppPage() {
       }
     }
 
-    return { faceLogs, attendance, scores, homework, remediation, attendanceError, scoresError };
+    return { faceLogs, attendance, scores, homework, remediation, attendanceError, scoresError, homeworkError };
   }, [calendar.currentAcademicYear]);
 
   const loadAll = useCallback(async () => {
@@ -596,6 +620,7 @@ export default function ParentAppPage() {
   };
 
   const renderHomework = (b: ChildBundle) => {
+    if (b.homeworkError) return <p role="alert" className="text-destructive">{b.homeworkError}</p>;
     if (b.loading) return <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {L("กำลังโหลดการบ้าน...", "Loading homework...")}</div>;
     if (b.homework.length === 0) {
       return (
@@ -612,10 +637,18 @@ export default function ParentAppPage() {
         <div className="space-y-1.5">
           {b.homework.map((h) => {
             const s = h.submission;
-            const overdue = !s && h.due_date && h.due_date < todayBangkok();
-            const label = s
-              ? s.graded_at || s.score != null ? L("ตรวจแล้ว", "Graded") : L("ส่งแล้ว", "Submitted")
-              : overdue ? L("ยังไม่ส่ง (เลยกำหนด)", "Not submitted (overdue)") : L("ยังไม่ส่ง", "Not submitted");
+            const hwStatus = familyHomeworkStatus(s);
+            const confirmedScore = familyHomeworkScore(s);
+            const overdue = (hwStatus === "not_submitted" || hwStatus === "needs_revision") && !!h.due_date && h.due_date < todayBangkok();
+            const label = hwStatus === "graded"
+              ? L("ตรวจแล้ว", "Graded")
+              : hwStatus === "needs_revision"
+                ? L("ส่งแล้ว · ครูให้แก้ไข", "Submitted · Needs revision")
+                : hwStatus === "submitted"
+                  ? L("ส่งแล้ว", "Submitted")
+                  : overdue
+                    ? L("ยังไม่ส่ง (เลยกำหนด)", "Not submitted (overdue)")
+                    : L("ยังไม่ส่ง", "Not submitted");
             return (
             <div key={h.id} className="rounded-lg border px-3 py-2 bg-card">
               <div className="flex items-start justify-between gap-2">
@@ -628,8 +661,8 @@ export default function ParentAppPage() {
                   </div>
                 </div>
                 <div className="shrink-0 text-right space-y-1">
-                  <Badge variant={s ? "secondary" : overdue ? "destructive" : "outline"}>{label}</Badge>
-                  {s?.score != null && <div className="text-xs font-semibold">{L("คะแนน", "Score")} {s.score}{h.total_score ? `/${h.total_score}` : ""}</div>}
+                  <Badge variant={hwStatus !== "not_submitted" ? "secondary" : overdue ? "destructive" : "outline"}>{label}</Badge>
+                  {hwStatus === "graded" && confirmedScore != null && <div className="text-xs font-semibold">{L("คะแนน", "Score")} {confirmedScore}{h.total_score ? `/${h.total_score}` : ""}</div>}
                 </div>
               </div>
             </div>

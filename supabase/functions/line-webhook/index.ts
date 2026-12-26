@@ -866,11 +866,18 @@ async function handleEmergencyCommand(sb: any, token: string, rt: string) {
 async function handleTeacherHomework(sb: any, token: string, rt: string, lineUserId: string) {
   const user = await findLinkedUser(sb, lineUserId);
   if (!user || user.type !== "teacher") return replyText(token, rt, `❌ คำสั่งนี้สำหรับครู`, qrDefault);
-  const teacherName = `${user.prefix || ""}${user.first_name} ${user.last_name}`.trim();
+  const nameNoPrefix = `${user.first_name || ""} ${user.last_name || ""}`.trim();
+  const teacherName = `${user.prefix || ""}${nameNoPrefix}`.trim();
   const today = todayBangkokISO();
-  const { data: hw } = await sb.from("homework_assignments")
+  const filters: string[] = [];
+  if (user.id) filters.push(`created_by.eq.${user.id}`);
+  if (teacherName) filters.push(`assigned_by.eq."${teacherName.replace(/"/g, '\\"')}"`);
+  if (nameNoPrefix && nameNoPrefix !== teacherName) filters.push(`assigned_by.eq."${nameNoPrefix.replace(/"/g, '\\"')}"`);
+  const { data: hw, error: hwErr } = await sb.from("homework_assignments")
     .select("title, due_date, classrooms(name), subjects(name_th)")
-    .eq("assigned_by", teacherName).gte("due_date", today).order("due_date").limit(10);
+    .or(filters.join(","))
+    .gte("due_date", today).order("due_date").limit(10);
+  if (hwErr) return replyText(token, rt, `⚠️ โหลดรายการการบ้านไม่สำเร็จ กรุณาลองใหม่`, qrTeacher);
   if (!hw?.length) return replyText(token, rt, `📚 ไม่มีการบ้านที่คุณมอบหมายและยังไม่ครบกำหนด`, qrTeacher);
   const items = hw.map((h: any) => `${h.due_date} | ${h.classrooms?.name || "-"} ${h.subjects?.name_th || ""}: ${h.title}`);
   await replyFlex(token, rt, "การบ้านฉัน", buildListCard("📚 การบ้านที่ฉันมอบหมาย", items, "#6C5CE7"), qrTeacher);
@@ -1318,12 +1325,21 @@ async function handleSmartQuery(sb: any, token: string, rt: string, lineUserId: 
 
     // 4) การบ้านที่ต้องส่ง / เหลืออะไรบ้าง
     if (/(การบ้าน|งาน|homework).*(อะไร|บ้าง|เหลือ|ต้องส่ง|กี่)/.test(t) || /(เหลือ|ต้องส่ง).*(การบ้าน|งาน)/.test(t)) {
-      const { data: hws } = await sb.from("homework_assignments")
+      if (!user.classroom_id) {
+        await replyText(token, rt, `⚠️ ยังไม่ได้ระบุห้องเรียนของนักเรียน จึงยังไม่สามารถดึงรายการการบ้านได้`, qrParent);
+        return true;
+      }
+      const { data: hws, error: hwErr } = await sb.from("homework_assignments")
         .select("title, due_date, subjects(name_th,name)")
-        .gte("due_date", todayBangkokISO())
-        .order("due_date", { ascending: true }).limit(15);
+        .eq("classroom_id", user.classroom_id)
+        .or(`due_date.gte.${todayBangkokISO()},due_date.is.null`)
+        .order("due_date", { ascending: true, nullsFirst: false }).limit(15);
+      if (hwErr) {
+        await replyText(token, rt, `⚠️ โหลดรายการการบ้านไม่สำเร็จ กรุณาลองใหม่`, qrParent);
+        return true;
+      }
       if (!hws?.length) { await replyText(token, rt, `🎉 ไม่มีการบ้านค้างส่ง`, qrParent); return true; }
-      const items = hws.map((h: any) => `• ${h.due_date} — ${h.subjects?.name_th || h.subjects?.name || ""} : ${h.title}`);
+      const items = hws.map((h: any) => `• ${h.due_date || "ไม่กำหนด"} — ${h.subjects?.name_th || h.subjects?.name || ""} : ${h.title}`);
       await replyFlex(token, rt, "การบ้านค้าง", buildListCard(`📚 การบ้านที่ยังไม่ถึงกำหนด (${hws.length})`, items, "#8B5CF6"), qrParent);
       return true;
     }

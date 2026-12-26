@@ -9,10 +9,13 @@ import { Loader2, Upload, Trash2, Type, AlignLeft, ListChecks, CheckSquare, Penc
 import { renderPdfToImages, newField, isWorksheetGradable, type WorksheetField, type WorksheetFieldType, type WorksheetPageImage } from "@/lib/pdfWorksheet";
 import { toast } from "sonner";
 import { saveErrorMessage } from "@/lib/saveError";
+import { clearDriveSignedUrlCache } from "@/lib/driveFirstStorage";
 import PdfWorksheetPlayer from "./PdfWorksheetPlayer";
 
 interface Props {
   initialPdfUrl?: string | null;
+  pdfPath?: string | null;
+  onRetryPdf?: () => void;
   initialFields: WorksheetField[];
   onPdfChange: (file: File | null) => void;
   onFieldsChange: (fields: WorksheetField[]) => void;
@@ -32,7 +35,7 @@ const TOOLS: { type: WorksheetFieldType; label: string; Icon: any }[] = [
   { type: "number", label: "ตัวเลข", Icon: Hash },
 ];
 
-export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onPdfChange, onFieldsChange }: Props) {
+export default function PdfWorksheetDesigner({ initialPdfUrl, pdfPath, onRetryPdf, initialFields, onPdfChange, onFieldsChange }: Props) {
   const [pages, setPages] = useState<WorksheetPageImage[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -40,15 +43,41 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
   const [retryPdf, setRetryPdf] = useState(0);
   const renderVersion = useRef(0);
   const [fields, setFields] = useState<WorksheetField[]>(initialFields || []);
+  const fieldsRef = useRef<WorksheetField[]>(fields);
+  fieldsRef.current = fields;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<WorksheetFieldType | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewAnswers, setPreviewAnswers] = useState<Record<string, unknown>>({});
   const [past, setPast] = useState<WorksheetField[][]>([]);
   const [future, setFuture] = useState<WorksheetField[][]>([]);
-  const snapshot = () => { setPast(arr => [...arr.slice(-29), structuredClone(fields)]); setFuture([]); };
-  const undo = () => { const previous = past.at(-1); if (!previous) return; setFuture(arr => [structuredClone(fields), ...arr]); setFields(previous); setPast(arr => arr.slice(0, -1)); };
-  const redo = () => { const next = future[0]; if (!next) return; setPast(arr => [...arr, structuredClone(fields)]); setFields(next); setFuture(arr => arr.slice(1)); };
+  const lastSnapshotRef = useRef<{ key: string; at: number } | null>(null);
+  const snapshot = (groupKey?: string) => {
+    const now = Date.now();
+    if (groupKey && lastSnapshotRef.current && lastSnapshotRef.current.key === groupKey && now - lastSnapshotRef.current.at < 800) {
+      lastSnapshotRef.current.at = now;
+      return;
+    }
+    lastSnapshotRef.current = groupKey ? { key: groupKey, at: now } : null;
+    setPast(arr => [...arr.slice(-29), structuredClone(fieldsRef.current)]);
+    setFuture([]);
+  };
+  const undo = () => {
+    lastSnapshotRef.current = null;
+    const previous = past.at(-1);
+    if (!previous) return;
+    setFuture(arr => [structuredClone(fields), ...arr]);
+    setFields(previous);
+    setPast(arr => arr.slice(0, -1));
+  };
+  const redo = () => {
+    lastSnapshotRef.current = null;
+    const next = future[0];
+    if (!next) return;
+    setPast(arr => [...arr, structuredClone(fields)]);
+    setFields(next);
+    setFuture(arr => arr.slice(1));
+  };
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   // กันมี listener ค้างถ้าผู้ใช้ปิด dialog กลางทาง drag
@@ -69,7 +98,8 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
   }, [initialPdfUrl, retryPdf]);
 
   const handleUpload = async (file: File) => {
-    if (file.type !== "application/pdf") { toast.error("กรุณาเลือกไฟล์ PDF"); return; }
+    const isPdf = file.type === "application/pdf" || (!file.type && file.name.toLowerCase().endsWith(".pdf"));
+    if (!isPdf) { toast.error("กรุณาเลือกไฟล์ PDF"); return; }
     const version = ++renderVersion.current;
     setLoading(true);
     setPdfError(null);
@@ -77,6 +107,14 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
       const imgs = await renderPdfToImages(file);
       if (renderVersion.current !== version) return;
       setPages(imgs);
+      const currentFields = fieldsRef.current;
+      const orphaned = currentFields.filter(f => f.page > imgs.length);
+      if (orphaned.length > 0) {
+        snapshot();
+        setFields(currentFields.filter(f => f.page <= imgs.length));
+        if (selectedId && orphaned.some(f => f.id === selectedId)) setSelectedId(null);
+        toast.warning(`PDF ใหม่มี ${imgs.length} หน้า ระบบลบกล่องคำตอบที่เกินหน้าแล้ว ${orphaned.length} กล่อง`);
+      }
       onPdfChange(file);
     } catch (e: any) { if (renderVersion.current === version) setPdfError(saveErrorMessage(e)); }
     finally { if (renderVersion.current === version) setLoading(false); }
@@ -97,8 +135,8 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
     setActiveTool(null);
   };
 
-  const updateField = (id: string, patch: Partial<WorksheetField>, record = true) => {
-    if (record) snapshot();
+  const updateField = (id: string, patch: Partial<WorksheetField>, record = true, groupKey?: string) => {
+    if (record) snapshot(groupKey);
     setFields(arr => arr.map(f => f.id === id ? { ...f, ...patch } : f));
   };
   const removeField = (id: string) => {
@@ -177,7 +215,7 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
 
   const selected = fields.find(f => f.id === selectedId) || null;
 
-  if (preview && initialPdfUrl) return <div className="h-full min-h-0 flex flex-col"><div className="flex items-center justify-between border-b p-2"><h3 className="font-semibold">ทดลองทำใบงาน</h3><Button variant="outline" onClick={() => setPreview(false)}>กลับไปแก้ไข</Button></div><PdfWorksheetPlayer pdfUrl={initialPdfUrl} fields={fields} answers={previewAnswers} onAnswersChange={setPreviewAnswers} workspace /></div>;
+  if (preview && initialPdfUrl) return <div className="h-full min-h-0 flex flex-col"><div className="flex items-center justify-between border-b p-2"><h3 className="font-semibold">ทดลองทำใบงาน</h3><Button variant="outline" onClick={() => setPreview(false)}>กลับไปแก้ไข</Button></div><PdfWorksheetPlayer pdfUrl={initialPdfUrl} pdfPath={pdfPath} onRetryPdf={onRetryPdf} fields={fields} answers={previewAnswers} onAnswersChange={setPreviewAnswers} workspace /></div>;
   return (
     <div className="flex flex-col md:flex-row gap-3 h-full min-h-[70dvh] md:min-h-0">
       {/* LEFT: toolbar + pages */}
@@ -190,7 +228,7 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
           </div>
         )}
         {loading && <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 animate-spin" /></div>}
-        {pdfError && <div className="space-y-2"><p className="text-destructive">{pdfError}</p>{initialPdfUrl && <Button variant="outline" onClick={() => setRetryPdf(v => v + 1)}>ลองใหม่</Button>}</div>}
+        {pdfError && <div className="space-y-2"><p className="text-destructive">{pdfError}</p>{initialPdfUrl && <Button variant="outline" onClick={() => { if (pdfPath) clearDriveSignedUrlCache("homework-files", pdfPath); onRetryPdf?.(); setRetryPdf(v => v + 1); }}>ลองใหม่</Button>}</div>}
 
         {pages.length > 0 && (
           <div className="sticky top-0 z-10 bg-background border rounded-md p-2 flex flex-wrap gap-1 items-center">
@@ -248,17 +286,17 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
             <label className="flex gap-2 items-center text-xs"><Checkbox checked={!!selected.required} onCheckedChange={c => updateField(selected.id, { required: !!c })} />ต้องตอบก่อนส่ง</label>
             <div>
               <Label className="text-xs">ป้ายชื่อ</Label>
-              <Input className="h-8 text-sm" value={selected.label || ""} onChange={(e) => updateField(selected.id, { label: e.target.value })} />
+              <Input className="h-8 text-sm" value={selected.label || ""} onChange={(e) => updateField(selected.id, { label: e.target.value }, true, `${selected.id}:label`)} />
             </div>
             {(selected.type === "text" || selected.type === "textarea") && (
               <>
                 <div>
                   <Label className="text-xs">Placeholder</Label>
-                  <Input className="h-8 text-sm" value={selected.placeholder || ""} onChange={(e) => updateField(selected.id, { placeholder: e.target.value })} />
+                  <Input className="h-8 text-sm" value={selected.placeholder || ""} onChange={(e) => updateField(selected.id, { placeholder: e.target.value }, true, `${selected.id}:placeholder`)} />
                 </div>
                 <div>
                   <Label className="text-xs">เฉลย (แยกหลายคำตอบด้วย |)</Label>
-                  <Textarea rows={2} value={selected.correct || ""} onChange={(e) => updateField(selected.id, { correct: e.target.value })} />
+                  <Textarea rows={2} value={selected.correct || ""} onChange={(e) => updateField(selected.id, { correct: e.target.value }, true, `${selected.id}:correct`)} />
                 </div>
                 <div className="flex gap-2 items-center">
                   <Checkbox checked={!!selected.caseSensitive} onCheckedChange={(c) => updateField(selected.id, { caseSensitive: !!c })} />
@@ -273,11 +311,24 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
                   <div key={i} className="flex gap-1 items-center">
                     <Input className="h-8 text-sm" value={opt} onChange={(e) => {
                       const next = [...(selected.options || [])]; next[i] = e.target.value;
-                      updateField(selected.id, { options: next, correct: undefined });
+                      updateField(selected.id, { options: next }, true, `${selected.id}:opt:${i}`);
                     }} />
                     <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => {
                       const next = (selected.options || []).filter((_, idx) => idx !== i);
-                      updateField(selected.id, { options: next });
+                      let nextCorrect = selected.correct;
+                      if (selected.type === "mc" || selected.type === "select") {
+                        if (nextCorrect !== undefined && nextCorrect !== null && nextCorrect !== "") {
+                          const c = Number(nextCorrect);
+                          if (c === i) nextCorrect = undefined;
+                          else if (c > i) nextCorrect = c - 1;
+                        }
+                      } else if (selected.type === "multiselect" && Array.isArray(nextCorrect)) {
+                        nextCorrect = nextCorrect
+                          .map(Number)
+                          .filter((c) => c !== i)
+                          .map((c) => (c > i ? c - 1 : c));
+                      }
+                      updateField(selected.id, { options: next, correct: nextCorrect });
                     }}><Trash2 className="w-3.5 h-3.5" /></Button>
                   </div>
                 ))}
@@ -293,8 +344,8 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
                 </div>}
               </>
             )}
-            {selected.type === "match" && <div className="space-y-2"><Label className="text-xs">คู่คำถาม — คำตอบ</Label>{(selected.pairs || []).map((pair, i) => <div key={i} className="flex gap-1"><Input aria-label={`คำถามคู่ ${i + 1}`} value={pair.left} onChange={e => updateField(selected.id, { pairs: selected.pairs?.map((p, index) => index === i ? { ...p, left: e.target.value } : p) })} /><Input aria-label={`คำตอบคู่ ${i + 1}`} value={pair.right} onChange={e => updateField(selected.id, { pairs: selected.pairs?.map((p, index) => index === i ? { ...p, right: e.target.value } : p) })} /><Button size="icon" variant="ghost" title="ลบคู่" aria-label="ลบคู่" onClick={() => updateField(selected.id, { pairs: selected.pairs?.filter((_, index) => index !== i) })}><Trash2 className="h-3 w-3" /></Button></div>)}<Button size="sm" variant="outline" onClick={() => updateField(selected.id, { pairs: [...(selected.pairs || []), { left: "คำถาม", right: "คำตอบ" }] })}>เพิ่มคู่</Button></div>}
-            {selected.type === "number" && <div className="space-y-2"><Label className="text-xs">เฉลยตัวเลข</Label><Input aria-label="เฉลยตัวเลข" type="number" step="any" value={selected.correct ?? ""} onChange={e => updateField(selected.id, { correct: e.target.value })} /><Label className="text-xs">ค่าคลาดเคลื่อนที่ยอมรับ</Label><Input aria-label="ค่าคลาดเคลื่อน" type="number" min="0" step="any" value={selected.tolerance ?? 0} onChange={e => updateField(selected.id, { tolerance: Math.max(0, Number(e.target.value)) })} /></div>}
+            {selected.type === "match" && <div className="space-y-2"><Label className="text-xs">คู่คำถาม — คำตอบ</Label>{(selected.pairs || []).map((pair, i) => <div key={i} className="flex gap-1"><Input aria-label={`คำถามคู่ ${i + 1}`} value={pair.left} onChange={e => updateField(selected.id, { pairs: selected.pairs?.map((p, index) => index === i ? { ...p, left: e.target.value } : p) }, true, `${selected.id}:pair:${i}:l`)} /><Input aria-label={`คำตอบคู่ ${i + 1}`} value={pair.right} onChange={e => updateField(selected.id, { pairs: selected.pairs?.map((p, index) => index === i ? { ...p, right: e.target.value } : p) }, true, `${selected.id}:pair:${i}:r`)} /><Button size="icon" variant="ghost" title="ลบคู่" aria-label="ลบคู่" onClick={() => updateField(selected.id, { pairs: selected.pairs?.filter((_, index) => index !== i) })}><Trash2 className="h-3 w-3" /></Button></div>)}<Button size="sm" variant="outline" onClick={() => updateField(selected.id, { pairs: [...(selected.pairs || []), { left: "คำถาม", right: "คำตอบ" }] })}>เพิ่มคู่</Button></div>}
+            {selected.type === "number" && <div className="space-y-2"><Label className="text-xs">เฉลยตัวเลข</Label><Input aria-label="เฉลยตัวเลข" type="number" step="any" value={selected.correct ?? ""} onChange={e => updateField(selected.id, { correct: e.target.value }, true, `${selected.id}:num`)} /><Label className="text-xs">ค่าคลาดเคลื่อนที่ยอมรับ</Label><Input aria-label="ค่าคลาดเคลื่อน" type="number" min="0" step="any" value={selected.tolerance ?? 0} onChange={e => updateField(selected.id, { tolerance: Math.max(0, Number(e.target.value)) }, true, `${selected.id}:tol`)} /></div>}
             {selected.type === "checkbox" && (
               <div className="flex items-center gap-2">
                 <Checkbox checked={!!selected.correct} onCheckedChange={(c) => updateField(selected.id, { correct: !!c })} />
@@ -303,8 +354,8 @@ export default function PdfWorksheetDesigner({ initialPdfUrl, initialFields, onP
             )}
             <div>
               <Label className="text-xs">คะแนน</Label>
-              <Input type="number" className="h-8 text-sm" value={selected.score ?? 1}
-                onChange={(e) => updateField(selected.id, { score: Number(e.target.value) || 0 })} />
+              <Input type="number" min={0} className="h-8 text-sm" value={selected.score ?? 1}
+                onChange={(e) => updateField(selected.id, { score: Math.max(0, Number(e.target.value) || 0) }, true, `${selected.id}:score`)} />
             </div>
             <Button size="sm" variant="destructive" onClick={() => removeField(selected.id)}>
               <Trash2 className="w-3.5 h-3.5 mr-1" />ลบกล่อง

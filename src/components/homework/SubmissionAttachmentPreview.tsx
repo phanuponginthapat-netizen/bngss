@@ -1,28 +1,30 @@
 import { useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { ExternalLink, Download, FileText, Loader2 } from "lucide-react";
+import { ExternalLink, Download, FileText, Loader2, RotateCw } from "lucide-react";
 import { renderPdfToImages, type WorksheetPageImage } from "@/lib/pdfWorksheet";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { resolveStorageUrl } from '@/lib/storageUrl';
+import { clearDriveSignedUrlCache } from '@/lib/driveFirstStorage';
+import { isImageMime, isPdfMime } from "@/lib/homeworkStorage";
 import { IdCardPhoto } from '@/components/IdCardPhoto';
 
 interface Props {
   bucket: string;
   path: string;
   name: string;
+  mime?: string;
   size?: number;
 }
 
-const isImage = (n: string) => /\.(jpe?g|png|gif|webp|avif|bmp|svg|heic)$/i.test(n);
-const isPdf = (n: string) => /\.pdf$/i.test(n);
-const isVideo = (n: string) => /\.(mp4|webm|mov|m4v)$/i.test(n);
-const isAudio = (n: string) => /\.(mp3|wav|ogg|m4a|aac)$/i.test(n);
+const isVideo = (n: string, m?: string) => (!!m && m.startsWith("video/")) || /\.(mp4|webm|mov|m4v)$/i.test(n);
+const isAudio = (n: string, m?: string) => (!!m && m.startsWith("audio/")) || /\.(mp3|wav|ogg|m4a|aac)$/i.test(n);
 
-export function SubmissionAttachmentPreview({ bucket, path, name, size }: Props) {
+export function SubmissionAttachmentPreview({ bucket, path, name, mime, size }: Props) {
   const [url, setUrl] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [zoom, setZoom] = useState(false);
+  const [retry, setRetry] = useState(0);
   useBodyScrollLock(zoom);
 
   useEffect(() => {
@@ -41,7 +43,12 @@ export function SubmissionAttachmentPreview({ bucket, path, name, size }: Props)
       }
     });
     return () => { cancelled = true; };
-  }, [bucket, path]);
+  }, [bucket, path, retry]);
+
+  const handleRetry = () => {
+    clearDriveSignedUrlCache(bucket, path);
+    setRetry(v => v + 1);
+  };
 
   const header = (
     <div className="flex items-center justify-between gap-2 text-xs">
@@ -75,31 +82,47 @@ export function SubmissionAttachmentPreview({ bucket, path, name, size }: Props)
   }
 
   if (!url) {
-    return <div className="border rounded-md p-2 bg-destructive/5 text-xs text-destructive">โหลดไม่สำเร็จ: {name}</div>;
+    return (
+      <div className="border rounded-md p-2 bg-destructive/5 text-xs text-destructive flex items-center justify-between gap-2">
+        <span className="truncate">โหลดไม่สำเร็จ: {name}</span>
+        <Button type="button" size="sm" variant="outline" className="h-7 px-2 shrink-0" onClick={handleRetry}>
+          <RotateCw className="w-3 h-3 mr-1" /> ลองใหม่
+        </Button>
+      </div>
+    );
   }
 
   return (
     <div className="border rounded-md p-2 bg-muted/20 space-y-2">
       {header}
-      {isImage(name) ? (
+      {isImageMime(mime, name) ? (
         <>
-          <div className="h-64 w-full rounded overflow-hidden cursor-zoom-in" onClick={() => setZoom(true)}><IdCardPhoto url={path} bucket={bucket} name={name} fit="contain" /></div>
-          {zoom && (
+          <div
+            className="h-64 w-full rounded overflow-hidden cursor-zoom-in"
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest("button")) return;
+              setZoom(true);
+            }}
+          >
+            <IdCardPhoto url={path} bucket={bucket} name={name} fit="contain" />
+          </div>
+          {zoom && createPortal(
             <div
               className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-4 cursor-zoom-out"
               onClick={() => setZoom(false)}
             >
-              <img src={url} alt={name} className="max-w-full max-h-full" />
-            </div>
+              <img src={url} alt={name} className="max-w-full max-h-full object-contain" />
+            </div>,
+            document.body
           )}
         </>
-      ) : isPdf(name) ? (
-        <PdfPreviewImages url={url} name={name} />
-      ) : isVideo(name) ? (
+      ) : isPdfMime(mime, name) ? (
+        <PdfPreviewImages url={url} name={name} onRetry={handleRetry} />
+      ) : isVideo(name, mime) ? (
         <video controls preload="metadata" className="w-full max-h-80 rounded bg-black">
           <source src={url} />
         </video>
-      ) : isAudio(name) ? (
+      ) : isAudio(name, mime) ? (
         <audio controls src={url} className="w-full" />
       ) : (
         <div className="text-xs text-muted-foreground">ไม่รองรับการดูตัวอย่าง — กดเปิด/ดาวน์โหลดด้านบน</div>
@@ -108,7 +131,7 @@ export function SubmissionAttachmentPreview({ bucket, path, name, size }: Props)
   );
 }
 
-function PdfPreviewImages({ url, name }: { url: string; name: string }) {
+function PdfPreviewImages({ url, name, onRetry }: { url: string; name: string; onRetry: () => void }) {
   const [pages, setPages] = useState<WorksheetPageImage[]>([]);
   const [failed, setFailed] = useState(false);
 
@@ -122,7 +145,16 @@ function PdfPreviewImages({ url, name }: { url: string; name: string }) {
     return () => { cancelled = true; };
   }, [url]);
 
-  if (failed) return <div className="text-xs text-muted-foreground">ดูตัวอย่าง PDF ไม่สำเร็จ — กดเปิด/ดาวน์โหลดด้านบน</div>;
+  if (failed) {
+    return (
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>ดูตัวอย่าง PDF ไม่สำเร็จ — กดเปิด/ดาวน์โหลดด้านบน</span>
+        <Button type="button" size="sm" variant="outline" className="h-7 px-2 shrink-0" onClick={onRetry}>
+          <RotateCw className="w-3 h-3 mr-1" /> ลองใหม่
+        </Button>
+      </div>
+    );
+  }
   if (!pages.length) return <div className="h-28 flex items-center justify-center text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin" /></div>;
   return (
     <div className="space-y-2">

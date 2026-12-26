@@ -23,6 +23,7 @@ import BrowserShortcutsAdminPage from "./BrowserShortcutsAdminPage";
 import { uploadDirectorSignature } from "@/lib/directorSignature";
 import { resolveDirectorSignature } from "@/lib/signatureImage";
 import { applyDynamicBranding } from "@/lib/dynamicManifest";
+import { useModuleToggles } from "@/hooks/useModuleToggles";
 
 function GeneralSchoolSettings() {
   const qc = useQueryClient();
@@ -230,7 +231,22 @@ function GeneralSchoolSettings() {
 export default function SchoolSettingsPage() {
   const { lang } = useLanguage();
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get("tab") || "general";
+  const { isModuleEnabled, isReady, isPending, error, retry } = useModuleToggles();
+
+  const locationEnabled = isModuleEnabled("school_location");
+  const fieldsEnabled = isModuleEnabled("field_visibility");
+  const browserShortcutsEnabled = isModuleEnabled("safe_browser");
+
+  const gatedTabs = new Set(["location", "fields", "browser-shortcuts"]);
+  const requestedTab = sp.get("tab") || "general";
+  const allowedTabs = new Set(["general", "system", "year", "modules", "dashboard-shortcuts"]);
+  if (locationEnabled) allowedTabs.add("location");
+  if (fieldsEnabled) allowedTabs.add("fields");
+  if (browserShortcutsEnabled) allowedTabs.add("browser-shortcuts");
+
+  const waitingForGatedTab = gatedTabs.has(requestedTab) && isPending;
+  const errorForGatedTab = gatedTabs.has(requestedTab) && Boolean(error);
+  const tab = allowedTabs.has(requestedTab) ? requestedTab : "general";
 
   return (
     <div className="space-y-6">
@@ -249,6 +265,7 @@ export default function SchoolSettingsPage() {
       <Tabs
         value={tab}
         onValueChange={(v) => {
+          if (!allowedTabs.has(v)) return;
           const next = new URLSearchParams(sp);
           next.set("tab", v);
           setSp(next, { replace: true });
@@ -264,47 +281,70 @@ export default function SchoolSettingsPage() {
           <TabsTrigger value="year" className="gap-1">
             <CalendarDays className="w-4 h-4" /> {lang === "th" ? "ปีการศึกษา" : "Academic Year"}
           </TabsTrigger>
-          <TabsTrigger value="location" className="gap-1">
-            <MapPin className="w-4 h-4" /> {lang === "th" ? "ตำแหน่ง GPS" : "Location"}
-          </TabsTrigger>
-          <TabsTrigger value="fields" className="gap-1">
-            <Shield className="w-4 h-4" /> {lang === "th" ? "ฟิลด์โปรไฟล์" : "Field Visibility"}
-          </TabsTrigger>
+          {locationEnabled && (
+            <TabsTrigger value="location" className="gap-1">
+              <MapPin className="w-4 h-4" /> {lang === "th" ? "ตำแหน่ง GPS" : "Location"}
+            </TabsTrigger>
+          )}
+          {fieldsEnabled && (
+            <TabsTrigger value="fields" className="gap-1">
+              <Shield className="w-4 h-4" /> {lang === "th" ? "ฟิลด์โปรไฟล์" : "Field Visibility"}
+            </TabsTrigger>
+          )}
           <TabsTrigger value="modules" className="gap-1">
             <Power className="w-4 h-4" /> {lang === "th" ? "โมดูล" : "Modules"}
           </TabsTrigger>
           <TabsTrigger value="dashboard-shortcuts" className="gap-1">
             <LayoutDashboard className="w-4 h-4" /> {lang === "th" ? "ปุ่มลัด Dashboard" : "Dashboard Tiles"}
           </TabsTrigger>
-          <TabsTrigger value="browser-shortcuts" className="gap-1">
-            <Globe className="w-4 h-4" /> {lang === "th" ? "ปุ่มลัด Browser" : "Browser Tiles"}
-          </TabsTrigger>
+          {browserShortcutsEnabled && (
+            <TabsTrigger value="browser-shortcuts" className="gap-1">
+              <Globe className="w-4 h-4" /> {lang === "th" ? "ปุ่มลัด Browser" : "Browser Tiles"}
+            </TabsTrigger>
+          )}
         </TabsList>
 
-        <TabsContent value="general" className="mt-4">
-          <GeneralSchoolSettings />
-        </TabsContent>
-        <TabsContent value="system" className="mt-4">
-          <SystemSettingsPage />
-        </TabsContent>
-        <TabsContent value="year" className="mt-4">
-          <SemesterSettingsPage />
-        </TabsContent>
-        <TabsContent value="location" className="mt-4">
-          <SchoolLocationPage />
-        </TabsContent>
-        <TabsContent value="fields" className="mt-4">
-          <FieldVisibilityPage />
-        </TabsContent>
-        <TabsContent value="modules" className="mt-4">
-          <ModuleTogglesPage />
-        </TabsContent>
-        <TabsContent value="dashboard-shortcuts" className="mt-4">
-          <DashboardShortcutsAdminPage />
-        </TabsContent>
-        <TabsContent value="browser-shortcuts" className="mt-4">
-          <BrowserShortcutsAdminPage />
-        </TabsContent>
+        {waitingForGatedTab ? (
+          <div className="py-12 text-center text-sm text-muted-foreground">กำลังโหลด...</div>
+        ) : errorForGatedTab ? (
+          <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 text-center" role="alert">
+            <p className="text-destructive">ตรวจสอบสถานะการเปิด-ปิดโมดูลไม่สำเร็จ</p>
+            <Button variant="outline" onClick={() => { void retry?.(); }}>ลองใหม่</Button>
+          </div>
+        ) : (
+          <>
+            <TabsContent value="general" className="mt-4">
+              <GeneralSchoolSettings />
+            </TabsContent>
+            <TabsContent value="system" className="mt-4">
+              <SystemSettingsPage />
+            </TabsContent>
+            <TabsContent value="year" className="mt-4">
+              <SemesterSettingsPage />
+            </TabsContent>
+            {isReady && locationEnabled && (
+              <TabsContent value="location" className="mt-4">
+                <SchoolLocationPage />
+              </TabsContent>
+            )}
+            {isReady && fieldsEnabled && (
+              <TabsContent value="fields" className="mt-4">
+                <FieldVisibilityPage />
+              </TabsContent>
+            )}
+            <TabsContent value="modules" className="mt-4">
+              <ModuleTogglesPage />
+            </TabsContent>
+            <TabsContent value="dashboard-shortcuts" className="mt-4">
+              <DashboardShortcutsAdminPage />
+            </TabsContent>
+            {isReady && browserShortcutsEnabled && (
+              <TabsContent value="browser-shortcuts" className="mt-4">
+                <BrowserShortcutsAdminPage />
+              </TabsContent>
+            )}
+          </>
+        )}
       </Tabs>
     </div>
   );

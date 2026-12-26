@@ -430,10 +430,10 @@ const App = () => {
                 <Route path="profile" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "alumni", "parent"]}><ProfilePage /></ProtectedRoute>} />
                 <Route path="settings/notifications" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "alumni", "parent"]}><NotificationSettingsPage /></ProtectedRoute>} />
                 <Route path="admin/notifications" element={<ProtectedRoute allowedRoles={["admin", "director"]}><NotificationDeliveryDashboard /></ProtectedRoute>} />
-                <Route path="admin/modules" element={<ProtectedRoute allowedRoles={["admin", "director"]}><ModuleTogglesPage /></ProtectedRoute>} />
-                <Route path="admin/permissions" element={<ProtectedRoute allowedRoles={["admin", "director"]}><PermissionsHubPage /></ProtectedRoute>} />
-                <Route path="admin/observation" element={<ProtectedRoute allowedRoles={["admin", "director"]}><ObservationAccessPage /></ProtectedRoute>} />
-                <Route path="admin/teacher-credentials" element={<ProtectedRoute allowedRoles={["admin", "director"]}><TeacherCredentialsPage /></ProtectedRoute>} />
+                <Route path="admin/modules" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><ModuleTogglesPage /></ProtectedRoute>} />
+                <Route path="admin/permissions" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><PermissionsHubPage /></ProtectedRoute>} />
+                <Route path="admin/observation" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><ObservationAccessPage /></ProtectedRoute>} />
+                <Route path="admin/teacher-credentials" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><TeacherCredentialsPage /></ProtectedRoute>} />
                 <Route path="admin/duty-teachers" element={<ProtectedRoute allowedRoles={["admin", "director"]}><DutyTeachersPage /></ProtectedRoute>} />
                 <Route path="line-vault" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><LineVaultPage /></ProtectedRoute>} />
                 <Route path="my-drive" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent", "alumni"]}><MyDrivePage /></ProtectedRoute>} />
@@ -465,7 +465,7 @@ const App = () => {
                 <Route path="academic/management" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["academic"]}><AcademicManagementPage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="academic/all-students" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["academic","student_affairs"]} bypassRoles={["teacher"]}><AllStudentsPage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="academic/alumni" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["academic"]}><AlumniPage /></DepartmentRoute></ProtectedRoute>} />
-                <Route path="academic/calendar" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><AcademicCalendarPage /></ProtectedRoute>} />
+                <Route path="academic/calendar" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent", "alumni"]}><AcademicCalendarPage /></ProtectedRoute>} />
                 <Route path="activities" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><ActivitiesPage /></ProtectedRoute>} />
                 <Route path="activities/:id" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><ActivityDetailPage /></ProtectedRoute>} />
                 <Route path="certificates" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><CertificateDesignerPage /></ProtectedRoute>} />
@@ -484,8 +484,8 @@ const App = () => {
                 <Route path="student/grades" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><FamilyGradesPage /></ProtectedRoute>} />
                 <Route path="student/attendance" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><DepartmentRoute departments={["student_affairs","academic"]} bypassRoles={["parent","student"]}><AttendancePage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="student/face-scan" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><FaceScanPage /></ProtectedRoute>} />
-                {/* ลงทะเบียนใบหน้าของตนเอง — ทุกบัญชีที่ล็อกอินเข้าถึงได้ (ข้อมูลของตัวเองเท่านั้น) */}
-                <Route path="student/my-face" element={<ProtectedRoute><MyFaceEnrollPage /></ProtectedRoute>} />
+                {/* ลงทะเบียนใบหน้าของตนเอง — เฉพาะนักเรียน */}
+                <Route path="student/my-face" element={<ProtectedRoute allowedRoles={["student"]}><MyFaceEnrollPage /></ProtectedRoute>} />
                 <Route path="staff/mobile-qr-scan" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><MobileQrScanPage /></ProtectedRoute>} />
                 <Route path="student/behavior" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><DepartmentRoute departments={["student_affairs"]} bypassRoles={["parent","student"]}><BehaviorPage /></DepartmentRoute></ProtectedRoute>} />
 
@@ -512,35 +512,35 @@ const App = () => {
                 <Route path="admin/qr/bulk-print" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><PrintCenterPage /></ProtectedRoute>} />
                 <Route path="admin/print-templates" element={<Navigate to="/dashboard/admin/eform-templates" replace />} />
                 <Route path="admin/print-preview" element={<Navigate to="/dashboard/admin/eform-templates" replace />} />
-                <Route path="admin/webhooks" element={<ProtectedRoute allowedRoles={["admin", "director"]}><WebhookManagementPage /></ProtectedRoute>} />
+                <Route path="admin/webhooks" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><WebhookManagementPage /></ProtectedRoute>} />
                 {/* Unified API & Secrets hub — old paths redirect via tab param */}
-                <Route path="admin/api-keys" element={<ProtectedRoute allowedRoles={["admin", "director"]}><ApiKeysHubPage /></ProtectedRoute>} />
+                <Route path="admin/api-keys" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><ApiKeysHubPage /></ProtectedRoute>} />
                 <Route path="admin/ai-integrations" element={<Navigate to="/dashboard/admin/api-keys?tab=secrets" replace />} />
-                <Route path="admin/ai-providers" element={<ProtectedRoute allowedRoles={["admin", "director"]}><Navigate to="/dashboard/admin/api-keys?tab=providers" replace /></ProtectedRoute>} />
-                <Route path="admin/ai-key-pool" element={<ProtectedRoute allowedRoles={["admin", "director"]}><Navigate to="/dashboard/admin/api-keys?tab=pool" replace /></ProtectedRoute>} />
-                <Route path="admin/backup-external" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BackupExternalPage /></ProtectedRoute>} />
-                <Route path="admin/backup-center" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BackupMigrationCenterPage /></ProtectedRoute>} />
-                <Route path="admin/secrets" element={<ProtectedRoute allowedRoles={["admin", "director"]}><Navigate to="/dashboard/admin/api-keys?tab=secrets" replace /></ProtectedRoute>} />
+                <Route path="admin/ai-providers" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><Navigate to="/dashboard/admin/api-keys?tab=providers" replace /></ProtectedRoute>} />
+                <Route path="admin/ai-key-pool" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><Navigate to="/dashboard/admin/api-keys?tab=pool" replace /></ProtectedRoute>} />
+                <Route path="admin/backup-external" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><BackupExternalPage /></ProtectedRoute>} />
+                <Route path="admin/backup-center" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><BackupMigrationCenterPage /></ProtectedRoute>} />
+                <Route path="admin/secrets" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><Navigate to="/dashboard/admin/api-keys?tab=secrets" replace /></ProtectedRoute>} />
                 <Route path="admin/ai-analytics" element={<ProtectedRoute allowedRoles={["admin", "director"]}><AiAnalyticsPage /></ProtectedRoute>} />
-                <Route path="admin/kiosk-setup" element={<ProtectedRoute allowedRoles={["admin", "director"]}><KioskSetupPage /></ProtectedRoute>} />
+                <Route path="admin/kiosk-setup" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><KioskSetupPage /></ProtectedRoute>} />
                 <Route path="admin/facegate" element={<ProtectedRoute allowedRoles={["admin", "director"]}><FacegateAdminPage /></ProtectedRoute>} />
                 <Route path="admin/ar" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><ARManagerPage /></ProtectedRoute>} />
                 <Route path="admin/kiosk-health" element={<ProtectedRoute allowedRoles={["admin", "director"]}><KioskDoorHealthPage /></ProtectedRoute>} />
                 <Route path="admin/smart-gate" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SmartGateReportPage /></ProtectedRoute>} />
                 
                 <Route path="admin/field-visibility" element={<ProtectedRoute allowedRoles={["admin", "director"]}><FieldVisibilityPage /></ProtectedRoute>} />
-                <Route path="admin/line-settings" element={<ProtectedRoute allowedRoles={["admin", "director"]}><LineSettingsPage /></ProtectedRoute>} />
+                <Route path="admin/line-settings" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><LineSettingsPage /></ProtectedRoute>} />
                 <Route path="admin/social-feed" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SocialFeedPage /></ProtectedRoute>} />
                 <Route path="admin/system-settings" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SystemSettingsPage /></ProtectedRoute>} />
                 <Route path="admin/dashboard-shortcuts" element={<ProtectedRoute allowedRoles={["admin", "director"]}><DashboardShortcutsAdminPage /></ProtectedRoute>} />
                 <Route path="admin/browser-shortcuts" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BrowserShortcutsAdminPage /></ProtectedRoute>} />
                 <Route path="admin/browser-policy" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BrowserPolicyPage /></ProtectedRoute>} />
                 <Route path="admin/school-location" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SchoolLocationPage /></ProtectedRoute>} />
-                <Route path="admin/school-settings" element={<ProtectedRoute allowedRoles={["admin", "director"]}><SchoolSettingsPage /></ProtectedRoute>} />
+                <Route path="admin/school-settings" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><SchoolSettingsPage /></ProtectedRoute>} />
                 <Route path="admin/eform" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["general_admin"]}><EFormPage /></DepartmentRoute></ProtectedRoute>} />
-                <Route path="admin/eform-templates" element={<ProtectedRoute allowedRoles={["admin", "director"]}><EFormTemplatesPage /></ProtectedRoute>} />
-                <Route path="admin/document-templates" element={<ProtectedRoute allowedRoles={["admin", "director"]}><DocumentTemplatesPage /></ProtectedRoute>} />
-                <Route path="admin/document-templates/:id" element={<ProtectedRoute allowedRoles={["admin", "director"]}><TemplateEditorPage /></ProtectedRoute>} />
+                <Route path="admin/eform-templates" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><EFormTemplatesPage /></ProtectedRoute>} />
+                <Route path="admin/document-templates" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><DocumentTemplatesPage /></ProtectedRoute>} />
+                <Route path="admin/document-templates/:id" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><TemplateEditorPage /></ProtectedRoute>} />
                 <Route path="documents/fill/:id" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><FillTemplatePage /></ProtectedRoute>} />
                 <Route path="documents/masters" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><MasterTemplatesPage /></ProtectedRoute>} />
                 <Route path="eform-inbox" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><InboxPage /></ProtectedRoute>} />
@@ -551,12 +551,12 @@ const App = () => {
                 <Route path="admin/bigdata" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BigDataDashboardPage /></ProtectedRoute>} />
                 {/* Garbage Bank */}
                 <Route path="garbage" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><GarbageDashboardPage /></ProtectedRoute>} />
-                <Route path="garbage/my" element={<ProtectedRoute allowedRoles={["student", "teacher", "admin", "director"]}><GarbageMyPage /></ProtectedRoute>} />
-                <Route path="garbage/items" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student"]}><GarbageItemsPage /></ProtectedRoute>} />
-                <Route path="garbage/counter" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><GarbageCounterPage /></ProtectedRoute>} />
+                <Route path="garbage/my" element={<ProtectedRoute allowedRoles={["student", "teacher", "admin", "director", "alumni"]}><GarbageMyPage /></ProtectedRoute>} />
+                <Route path="garbage/items" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "alumni"]}><GarbageItemsPage /></ProtectedRoute>} />
+                <Route path="garbage/counter" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]} blockObserver><GarbageCounterPage /></ProtectedRoute>} />
                 <Route path="garbage/history" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><GarbageHistoryPage /></ProtectedRoute>} />
                 <Route path="garbage/reports" element={<ProtectedRoute allowedRoles={["admin", "director"]}><GarbageReportsPage /></ProtectedRoute>} />
-                <Route path="garbage/achievements" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student"]}><GarbageAchievementsPage /></ProtectedRoute>} />
+                <Route path="garbage/achievements" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "alumni"]}><GarbageAchievementsPage /></ProtectedRoute>} />
                 {/* IoT */}
                 {/* ICT Loans */}
                 <Route path="admin/ict-devices" element={<ProtectedRoute allowedRoles={["admin", "director"]}><IctDevicesPage /></ProtectedRoute>} />
@@ -569,8 +569,8 @@ const App = () => {
                 <Route path="projects/hub/:id" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><HubProjectDetailPage /></ProtectedRoute>} />
                 {/* Game Hub */}
                 <Route path="games" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><GamesStorePage /></ProtectedRoute>} />
-                <Route path="games/admin" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><GameHubAdminPage /></ProtectedRoute>} />
-                <Route path="games/api-keys" element={<ProtectedRoute allowedRoles={["admin", "director"]}><GameHubApiKeysPage /></ProtectedRoute>} />
+                <Route path="games/admin" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]} blockObserver><GameHubAdminPage /></ProtectedRoute>} />
+                <Route path="games/api-keys" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><GameHubApiKeysPage /></ProtectedRoute>} />
                 <Route path="games/:id" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent"]}><GameDetailPage /></ProtectedRoute>} />
                 {/* In-app Browser */}
                 <Route path="browser" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher", "student", "parent", "alumni"]}><BrowserPage /></ProtectedRoute>} />
@@ -594,7 +594,7 @@ const App = () => {
                 <Route path="hr/attendance-dashboard" element={<ProtectedRoute allowedRoles={["admin", "director"]}><DepartmentRoute departments={["finance_personnel"]}><AttendanceDashboardPage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="hr/leave" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["finance_personnel"]} bypassRoles={["teacher"]}><StaffLeavePage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="hr/evaluation" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["finance_personnel"]} bypassRoles={["teacher"]}><EvaluationPage /></DepartmentRoute></ProtectedRoute>} />
-                <Route path="hr/salary" element={<ProtectedRoute allowedRoles={["admin", "director"]}><DepartmentRoute departments={["finance_personnel"]}><SalaryPage /></DepartmentRoute></ProtectedRoute>} />
+                <Route path="hr/salary" element={<ProtectedRoute allowedRoles={["admin", "director"]} blockObserver><DepartmentRoute departments={["finance_personnel"]}><SalaryPage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="hr/id-plan" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["finance_personnel"]} bypassRoles={["teacher"]}><IdPlanPage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="hr/substitute" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><DepartmentRoute departments={["finance_personnel"]} bypassRoles={["teacher"]}><SubstitutePage /></DepartmentRoute></ProtectedRoute>} />
                 <Route path="hr/org-chart" element={<ProtectedRoute allowedRoles={["admin", "director", "teacher"]}><OrgChartPage /></ProtectedRoute>} />
@@ -610,11 +610,11 @@ const App = () => {
                 <Route path="admin/data-quality" element={<ProtectedRoute allowedRoles={["admin","director"]}><DataQualityPage /></ProtectedRoute>} />
                 <Route path="admin/data-archive" element={<ProtectedRoute allowedRoles={["admin","director"]}><DataArchivePage /></ProtectedRoute>} />
 
-                <Route path="admin/role-troubleshoot" element={<ProtectedRoute allowedRoles={["admin","director","teacher","student"]}><RoleTroubleshootPage /></ProtectedRoute>} />
+                <Route path="admin/role-troubleshoot" element={<ProtectedRoute allowedRoles={["admin","director","teacher"]}><RoleTroubleshootPage /></ProtectedRoute>} />
                 <Route path="admin/rls-audit" element={<ProtectedRoute allowedRoles={["admin"]}><RlsAuditPage /></ProtectedRoute>} />
 
                 <Route path="admin/database-schema" element={<ProtectedRoute allowedRoles={["admin","director"]}><DatabaseSchemaPage /></ProtectedRoute>} />
-                <Route path="help" element={<HelpCenterPage />} />
+                <Route path="help" element={<ProtectedRoute><HelpCenterPage /></ProtectedRoute>} />
                 <Route path="admin/bulk-operations" element={<ProtectedRoute allowedRoles={["admin", "director"]}><BulkOperationsPage /></ProtectedRoute>} />
                 <Route path="admin/departments" element={<ProtectedRoute allowedRoles={["admin","director"]}><DepartmentManagementPage /></ProtectedRoute>} />
                 <Route path="admin/ai-import" element={<ProtectedRoute allowedRoles={["admin", "director"]}><AiImportPage /></ProtectedRoute>} />

@@ -15,11 +15,11 @@ export default function StudentHealthHubPage() {
       subtitle="น้ำหนัก-ส่วนสูง บันทึกวัคซีน คัดกรองสุขภาพ แบบประเมิน SDQ และเยี่ยมบ้าน — รวมในหน้าเดียว"
       icon={Heart}
       tabs={[
-        { key: "health", label: "น้ำหนัก-ส่วนสูง", icon: Heart, Component: HealthTrendPage },
-        { key: "vaccine", label: "บันทึกวัคซีน", icon: Syringe, Component: VaccinePage },
-        { key: "screening", label: "คัดกรองสุขภาพ", icon: Activity, Component: ScreeningPage },
-        { key: "sdq", label: "แบบประเมิน SDQ", icon: Activity, Component: SDQPage },
-        { key: "home-visit", label: "เยี่ยมบ้านนักเรียน", icon: Home, Component: HomeVisitPage },
+        { key: "health", label: "น้ำหนัก-ส่วนสูง", icon: Heart, Component: HealthTrendPage, moduleKey: "health_trend" },
+        { key: "vaccine", label: "บันทึกวัคซีน", icon: Syringe, Component: VaccinePage, moduleKey: "vaccine" },
+        { key: "screening", label: "คัดกรองสุขภาพ", icon: Activity, Component: ScreeningPage, moduleKey: "screening" },
+        { key: "sdq", label: "แบบประเมิน SDQ", icon: Activity, Component: SDQPage, moduleKey: "sdq" },
+        { key: "home-visit", label: "เยี่ยมบ้านนักเรียน", icon: Home, Component: HomeVisitPage, moduleKey: "home_visit" },
       ]}
     />
   );

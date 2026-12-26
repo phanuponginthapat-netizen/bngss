@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import type { AppRole } from "@/hooks/useUserRole";
 import { GraduationCap, BookOpen, Users, ClipboardList, Calendar, CalendarDays, FileText, BarChart3, Shield, ShieldCheck, IdCard, Lock, Wrench, UserX, Bell, Bot, Megaphone, Activity, Home, LayoutDashboard, UserCog, Award, Globe, User, MessageSquare, DollarSign, Package, Heart, Clock, BookOpenCheck, UtensilsCrossed, ClipboardCheck, FolderOpen, Database, Inbox, Settings as SettingsIcon, Sparkles, ScanLine, ScanFace, MapPin, History, Trophy, DoorOpen, Layers, CloudDownload, MonitorPlay, StickyNote, Eye, Boxes, Settings2, Recycle } from "lucide-react";
 import { getModuleKeyForPath } from "@/lib/moduleRegistry";
-export type NavigationItem = { title: string; url: string; icon: ComponentType<{ className?: string }>; roles?: AppRole[]; desc?: string; moduleKey?: string };
+export type NavigationItem = { title: string; url: string; icon: ComponentType<{ className?: string }>; roles?: AppRole[]; desc?: string; moduleKey?: string; hideForObserver?: boolean };
 export type NavigationGroup = { key: string; label: string; icon: NavigationItem["icon"]; roles?: AppRole[]; advanced?: boolean; items: NavigationItem[] };
 export type WorkArea = { key: string; label: string; icon: NavigationItem["icon"]; groups: NavigationGroup[] };
 export const areaUrl = (key: string) => `/dashboard/work/${key}`;
@@ -24,19 +24,20 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
     { title: L("ลงทะเบียนใบหน้าบุคลากร", "Staff Face Enrollment"), url: "/dashboard/student/face-scan?tab=staff", icon: ScanFace, roles: ["admin", "director", "teacher"], desc: L("ลงทะเบียนใบหน้าครูและบุคลากรเพื่อทดสอบ/สแกนเข้าโรงเรียน", "Enroll staff faces for test/check-in") },
     { title: L("ลงทะเบียนใบหน้าของฉัน", "My Face Enrollment"), url: "/dashboard/student/my-face", icon: ScanFace, roles: ["student"], desc: L("ลงทะเบียนใบหน้าเพื่อสแกนเข้าโรงเรียน", "Enroll your face for check-in") },
     // ── ทางลัดใช้บ่อย (ดึงออกจากฝ่าย เพื่อความเร็ว) ──
-    { title: L("ตารางเรียน/ตารางสอน", "Schedule"), url: "/dashboard/academic/schedule", icon: Calendar, roles: ["admin", "director", "teacher", "student"], desc: L("ตารางเรียนของนักเรียนและตารางสอนของครู", "Class & teaching schedule") },
-    { title: L("การบ้าน", "Homework"), url: "/dashboard/homework", icon: BookOpenCheck, roles: ["admin", "director", "teacher", "student"], desc: L("มอบหมายและตรวจการบ้านออนไลน์", "Assign & grade homework") },
-    { title: L("กระดานโน้ต (Padlet)", "Padlet Boards"), url: "/dashboard/padlet", icon: StickyNote, roles: ["admin", "director", "teacher", "student"], desc: L("แขวนใบงาน · แปะโน้ตในคาบเรียน", "Hang tasks · post sticky notes") },
-    { title: L("การลาของนักเรียน", "Student Leave"), url: "/dashboard/student/leave", icon: FileText, roles: ["admin", "director", "teacher", "student"], desc: L("ยื่นและอนุมัติใบลานักเรียน", "Student leave requests") },
+    { title: L("ผลการเรียน", "Grades"), url: "/dashboard/student/grades", icon: BookOpenCheck, roles: ["student"], desc: L("ดูผลการเรียนของฉัน", "View my grades") },
+    { title: L("ตารางเรียน/ตารางสอน", "Schedule"), url: "/dashboard/academic/schedule", icon: Calendar, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("ตารางเรียนของนักเรียนและตารางสอนของครู", "Class & teaching schedule") },
+    { title: L("การบ้าน", "Homework"), url: "/dashboard/homework", icon: BookOpenCheck, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("มอบหมายและตรวจการบ้านออนไลน์", "Assign & grade homework") },
+    { title: L("กระดานโน้ต (Padlet)", "Padlet Boards"), url: "/dashboard/padlet", icon: StickyNote, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("แขวนใบงาน · แปะโน้ตในคาบเรียน", "Hang tasks · post sticky notes") },
+    { title: L("การลาของนักเรียน", "Student Leave"), url: "/dashboard/student/leave", icon: FileText, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("ยื่นและอนุมัติใบลานักเรียน", "Student leave requests") },
     { title: L("การลาของครู/บุคลากร", "Staff Leave"), url: "/dashboard/hr/leave", icon: FileText, roles: ["admin", "director", "teacher"], desc: L("ยื่นและอนุมัติใบลาของครูและบุคลากร", "Staff leave requests") },
-    { title: L("เช็คชื่อนักเรียนรายคาบ", "Per-period Attendance"), url: "/dashboard/student/attendance", icon: ClipboardList, roles: ["admin", "director", "teacher"], desc: L("บันทึกการเข้าเรียนรายคาบ", "Per-period check-in") },
-    { title: L("บันทึกพฤติกรรม", "Behavior"), url: "/dashboard/student/behavior", icon: Shield, roles: ["admin", "director", "teacher"], desc: L("บันทึกคะแนนความประพฤติ", "Conduct points") },
+    { title: L("เช็คชื่อนักเรียนรายคาบ", "Per-period Attendance"), url: "/dashboard/student/attendance", icon: ClipboardList, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("บันทึกการเข้าเรียนรายคาบ", "Per-period check-in") },
+    { title: L("บันทึกพฤติกรรม", "Behavior"), url: "/dashboard/student/behavior", icon: Shield, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("บันทึกคะแนนความประพฤติ", "Conduct points") },
     // Game Hub hidden — backend deleted (quota)
     // { title: L("ศูนย์เกมการเรียนรู้", "Game Hub"), url: "/dashboard/hub/games", icon: Gamepad2, roles: ["admin", "director", "teacher", "student"], desc: L("คลังเกม · จัดการเกม · API Keys", "Store · Manage · API keys") },
     { title: L("กิจกรรมและการแข่งขัน", "Activities & Competitions"), url: "/dashboard/activities", icon: Trophy, roles: ["admin", "director", "teacher", "student", "parent"], desc: L("กีฬาสี วันวิทยาศาสตร์ วันภาษาไทย · สมัคร จัดสาย บันทึกผล", "Register, brackets & results") },
     { title: L("เกียรติบัตร", "Certificates"), url: "/dashboard/certificates", icon: Award, roles: ["admin", "director", "teacher"], desc: L("ออกแบบเทมเพลตและพิมพ์เกียรติบัตรหลายใบ", "Design & bulk print certificates") },
     { title: L("สั่งงานบุคลากร", "Assign Staff Tasks"), url: "/dashboard/admin/staff-tasks", icon: ClipboardList, roles: ["admin", "director"], desc: L("ผอ. มอบหมายงานให้ครู/บุคลากร · ติดตามสถานะ", "Assign & track staff tasks") },
-    { title: L("ปฏิทินวิชาการ", "Academic Calendar"), url: "/dashboard/academic/calendar", icon: CalendarDays, roles: ["admin", "director", "teacher", "student"], desc: L("กิจกรรม สอบ และวันสำคัญ", "Events, exams & key dates") },
+    { title: L("ปฏิทินวิชาการ", "Academic Calendar"), url: "/dashboard/academic/calendar", icon: CalendarDays, roles: ["admin", "director", "teacher", "student", "parent", "alumni"], desc: L("กิจกรรม สอบ และวันสำคัญ", "Events, exams & key dates") },
   ];
 
   const departments: NavigationGroup[] = [
@@ -51,9 +52,9 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
         { title: L("จัดการผู้ใช้แบบกลุ่ม", "Bulk Operations"), url: "/dashboard/admin/bulk-operations", icon: Users, roles: ["admin", "director"], desc: L("เลื่อนชั้น ลบ แก้ไขผู้ใช้ทีละมาก", "Bulk update users") },
         { title: L("จัดการเว็บไซต์โรงเรียน", "Website (CMS)"), url: "/dashboard/admin/cms", icon: FileText, roles: ["admin", "director"], desc: L("แก้เนื้อหาและเมนูเว็บไซต์", "Edit public site content") },
         { title: L("ออกแบบต้นแบบบัตรประจำตัว", "ID Card Template"), url: "/dashboard/admin/id-card", icon: IdCard, roles: ["admin", "director"], desc: L("ตั้งค่าธีม โลโก้ QR และพิมพ์บัตร", "Design theme, logo, QR & print cards") },
-        { title: L("ศูนย์งานพิมพ์เอกสาร", "Print Center"), url: "/dashboard/admin/print-center", icon: IdCard, roles: ["admin", "director"], desc: L("บัตร เกียรติบัตร และ ปพ. ในที่เดียว", "ID cards, certificates & PP") },
+        { title: L("ศูนย์งานพิมพ์เอกสาร", "Print Center"), url: "/dashboard/admin/print-center", icon: IdCard, roles: ["admin", "director", "teacher"], desc: L("บัตร เกียรติบัตร และ ปพ. ในที่เดียว", "ID cards, certificates & PP") },
         { title: L("ช่องทางการแจ้งเตือน", "Communications"), url: "/dashboard/hub/communications", icon: MessageSquare, roles: ["admin", "director"], desc: L("Google Chat · LINE · Social · District API", "Chat, LINE, Social & District API") },
-        { title: L("เชื่อมต่อ API และ AI", "API & AI"), url: "/dashboard/admin/api-keys", icon: Sparkles, roles: ["admin", "director"], desc: L("Secrets ผู้ให้บริการ AI และคีย์พูล", "Secrets, AI providers & key pool") },
+        { title: L("เชื่อมต่อ API และ AI", "API & AI"), url: "/dashboard/admin/api-keys", icon: Sparkles, roles: ["admin", "director"], hideForObserver: true, desc: L("Secrets ผู้ให้บริการ AI และคีย์พูล", "Secrets, AI providers & key pool") },
       ],
     },
     {
@@ -63,8 +64,8 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
 
       roles: ["admin", "director"],
       items: [
-        { title: L("ตั้งค่าข้อมูลโรงเรียน", "School Settings"), url: "/dashboard/admin/school-settings", icon: SettingsIcon, roles: ["admin", "director"], desc: L("ระบบ ระดับชั้น ปีการศึกษา GPS ฟิลด์ โมดูล", "System, grades, year, GPS, fields, modules") },
-        { title: L("บัญชีผู้สังเกตการณ์ (ศน.)", "Observer Access"), url: "/dashboard/admin/observation", icon: Eye, roles: ["admin", "director"], desc: L("QR + Username/Password สำหรับแชร์ให้ผู้ตรวจ · PDPA", "QR + credentials for external reviewers · PDPA") },
+        { title: L("ตั้งค่าข้อมูลโรงเรียน", "School Settings"), url: "/dashboard/admin/school-settings", icon: SettingsIcon, roles: ["admin", "director"], hideForObserver: true, desc: L("ระบบ ระดับชั้น ปีการศึกษา GPS ฟิลด์ โมดูล", "System, grades, year, GPS, fields, modules") },
+        { title: L("บัญชีผู้สังเกตการณ์ (ศน.)", "Observer Access"), url: "/dashboard/admin/observation", icon: Eye, roles: ["admin", "director"], hideForObserver: true, desc: L("QR + Username/Password สำหรับแชร์ให้ผู้ตรวจ · PDPA", "QR + credentials for external reviewers · PDPA") },
         { title: L("สังเกตการสอน", "Observation Sessions"), url: "/dashboard/admin/observation-sessions", icon: Eye, roles: ["admin", "director"], desc: L("ตารางสังเกตการสอน · บันทึกผล · รายงาน", "Observation schedule & reports") },
         { title: L("BigData", "BigData"), url: "/dashboard/admin/bigdata", icon: Database, roles: ["admin", "director"], desc: L("คลังข้อมูลขนาดใหญ่ · วิเคราะห์เชิงลึก", "BigData analytics dashboard") },
         { title: L("แจ้งเตือนเสี่ยง", "Early Warning"), url: "/dashboard/admin/early-warning", icon: Bell, roles: ["admin", "director", "teacher"], desc: L("แจ้งเตือนนักเรียนเสี่ยง · ขาดเรียน ผลตก", "At-risk student alerts") },
@@ -84,8 +85,8 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
         { title: L("สุขภาพระบบ (Health)", "System Health"), url: "/dashboard/admin/system-health", icon: Activity, roles: ["admin", "director"], desc: L("สถานะ Realtime · Edge · Cron · Live Feed", "Realtime, edge, cron & live feed status") },
         { title: L("ตรวจสอบ RLS Policy", "RLS Audit"), url: "/dashboard/admin/rls-audit", icon: Shield, roles: ["admin"], desc: L("สรุปสถานะสิทธิ์ INSERT/UPDATE/DELETE ทุกตาราง", "Policy coverage per table") },
         { title: L("โครงสร้างฐานข้อมูล", "Database Schema"), url: "/dashboard/admin/database-schema", icon: Database, roles: ["admin", "director"], desc: L("เปิดดู Schema · Foreign Keys · API endpoints", "Browse schema, FKs & API endpoints") },
-        { title: L("สำรอง & ย้ายระบบ", "Backup & Migration"), url: "/dashboard/admin/backup-center", icon: CloudDownload, roles: ["admin", "director"], desc: L("One-Click Backup · Restore · ย้าย Supabase", "One-click ZIP backup, restore & migration") },
-        { title: L("Setup Wizard", "Setup Wizard"), url: "/setup", icon: Sparkles, roles: ["admin"], desc: L("ตั้งค่าเริ่มต้น · Auto Provision · กู้คืนจาก Backup", "First-run setup, auto provision & restore") },
+        { title: L("สำรอง & ย้ายระบบ", "Backup & Migration"), url: "/dashboard/admin/backup-center", icon: CloudDownload, roles: ["admin", "director"], hideForObserver: true, desc: L("One-Click Backup · Restore · ย้าย Supabase", "One-click ZIP backup, restore & migration") },
+        { title: L("Setup Wizard", "Setup Wizard"), url: "/setup", icon: Sparkles, roles: ["admin"], hideForObserver: true, desc: L("ตั้งค่าเริ่มต้น · Auto Provision · กู้คืนจาก Backup", "First-run setup, auto provision & restore") },
       ],
     },
     {
@@ -96,15 +97,15 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
       roles: ["admin", "director"],
       items: [
         { title: L("จัดการ FaceGate", "FaceGate"), url: "/dashboard/admin/facegate", icon: ScanFace, roles: ["admin", "director"], desc: L("เครื่องสแกน ใบหน้า ภาพและวิดีโอ", "Native scanners and media") },
-        { title: L("ติดตั้งเครื่อง Kiosk", "Kiosk Setup"), url: "/dashboard/admin/kiosk-setup", icon: SettingsIcon, roles: ["admin"], desc: L("ติดตั้งเครื่องนักเรียนโหมด Kiosk + Safe Browser", "Kiosk installer & Safe Browser") },
-        { title: L("สถานะตู้ Kiosk หน้าประตู", "Door Kiosk Health"), url: "/dashboard/admin/kiosk-health", icon: DoorOpen, roles: ["admin"], desc: L("เช็ค online/offline และความปกติของตู้สแกนหน้าประตู", "Door kiosk online/offline & health") },
-        { title: L("รายงาน Smart Gate", "Smart Gate Report"), url: "/dashboard/admin/smart-gate", icon: DoorOpen, roles: ["admin"], desc: L("ไข้สูง วัตถุต้องสงสัย และอุณหภูมิจากจุดคัดกรอง", "Fever, weapon & temperature screening") },
-        { title: L("ควบคุมเครื่องห้องคอมพิวเตอร์", "Classroom Computers"), url: "/dashboard/admin/monitor", icon: MonitorPlay, roles: ["admin"], desc: L("ดูจอ ส่งข้อความ ล็อก ปิดเครื่องนักเรียนแบบเรียลไทม์", "Live view, message, lock, shutdown") },
-        { title: L("ส่วนขยายเบราว์เซอร์ปลอดภัย", "Safe Browser Extension"), url: "/dashboard/browser/extension", icon: Layers, roles: ["admin"], desc: L("ดาวน์โหลด/ตั้งค่าส่วนขยาย Safe Browser", "Download & configure extension") },
-        { title: L("ปุ่มลัดเว็บไซต์นักเรียน", "Browser Shortcuts"), url: "/dashboard/admin/browser-shortcuts", icon: Globe, roles: ["admin"], desc: L("จัดการเว็บไซต์ปุ่มลัดสำหรับนักเรียน", "Manage student browser shortcuts") },
-        { title: L("นโยบาย Safe Browser", "Safe Browser Policy"), url: "/dashboard/admin/browser-policy", icon: Shield, roles: ["admin"], desc: L("บังคับ login + บล็อกโซเชียลตามเวลาเรียน", "Auth gate + time-based blocking") },
-        { title: L("ประวัติการใช้เบราว์เซอร์นักเรียน", "Browser History"), url: "/dashboard/browser/logs", icon: History, roles: ["admin"], desc: L("บันทึกการเข้าเว็บของนักเรียน", "Student browsing logs") },
-        { title: L("หน้า Agent (สำหรับทดสอบ)", "Agent Page (Preview)"), url: "/dashboard/monitor/agent", icon: ShieldCheck, roles: ["admin"], desc: L("หน้า Agent ที่รันบนเครื่องนักเรียน", "Student-side Agent view") },
+        { title: L("ติดตั้งเครื่อง Kiosk", "Kiosk Setup"), url: "/dashboard/admin/kiosk-setup", icon: SettingsIcon, roles: ["admin", "director"], hideForObserver: true, desc: L("ติดตั้งเครื่องนักเรียนโหมด Kiosk + Safe Browser", "Kiosk installer & Safe Browser") },
+        { title: L("สถานะตู้ Kiosk หน้าประตู", "Door Kiosk Health"), url: "/dashboard/admin/kiosk-health", icon: DoorOpen, roles: ["admin", "director"], desc: L("เช็ค online/offline และความปกติของตู้สแกนหน้าประตู", "Door kiosk online/offline & health") },
+        { title: L("รายงาน Smart Gate", "Smart Gate Report"), url: "/dashboard/admin/smart-gate", icon: DoorOpen, roles: ["admin", "director"], desc: L("ไข้สูง วัตถุต้องสงสัย และอุณหภูมิจากจุดคัดกรอง", "Fever, weapon & temperature screening") },
+        { title: L("ควบคุมเครื่องห้องคอมพิวเตอร์", "Classroom Computers"), url: "/dashboard/admin/monitor", icon: MonitorPlay, roles: ["admin", "director"], desc: L("ดูจอ ส่งข้อความ ล็อก ปิดเครื่องนักเรียนแบบเรียลไทม์", "Live view, message, lock, shutdown") },
+        { title: L("ส่วนขยายเบราว์เซอร์ปลอดภัย", "Safe Browser Extension"), url: "/dashboard/browser/extension", icon: Layers, roles: ["admin", "director"], desc: L("ดาวน์โหลด/ตั้งค่าส่วนขยาย Safe Browser", "Download & configure extension") },
+        { title: L("ปุ่มลัดเว็บไซต์นักเรียน", "Browser Shortcuts"), url: "/dashboard/admin/browser-shortcuts", icon: Globe, roles: ["admin", "director"], hideForObserver: true, desc: L("จัดการเว็บไซต์ปุ่มลัดสำหรับนักเรียน", "Manage student browser shortcuts") },
+        { title: L("นโยบาย Safe Browser", "Safe Browser Policy"), url: "/dashboard/admin/browser-policy", icon: Shield, roles: ["admin", "director"], hideForObserver: true, desc: L("บังคับ login + บล็อกโซเชียลตามเวลาเรียน", "Auth gate + time-based blocking") },
+        { title: L("ประวัติการใช้เบราว์เซอร์นักเรียน", "Browser History"), url: "/dashboard/browser/logs", icon: History, roles: ["admin", "director"], desc: L("บันทึกการเข้าเว็บของนักเรียน", "Student browsing logs") },
+        { title: L("หน้า Agent (สำหรับทดสอบ)", "Agent Page (Preview)"), url: "/dashboard/monitor/agent", icon: ShieldCheck, roles: ["admin", "director"], desc: L("หน้า Agent ที่รันบนเครื่องนักเรียน", "Student-side Agent view") },
       ],
     },
 
@@ -145,8 +146,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
 
       roles: ["admin", "director", "teacher", "student"],
       items: [
-        { title: L("คลังข้อสอบและวัดผล", "Exams"), url: "/dashboard/exam", icon: ClipboardList, roles: ["admin", "director", "teacher"], desc: L("สร้าง พิมพ์ สแกน ตรวจข้อสอบอัตโนมัติ", "Create, print, scan & auto-grade") },
-        { title: L("ออกแบบกระดาษคำตอบ", "Design Answer Sheet"), url: "/dashboard/exam", icon: Settings2, roles: ["admin", "director", "teacher"], desc: L("ออกแบบรูปแบบกระดาษคำตอบ (เลือกช้อย, โลโก้, หลักรหัส)", "Choice format, school logo, student code digits") },
+        { title: L("คลังข้อสอบและวัดผล", "Exams"), url: "/dashboard/exam", icon: ClipboardList, roles: ["admin", "director", "teacher"], desc: L("สร้าง พิมพ์ สแกน ตรวจข้อสอบ และออกแบบกระดาษคำตอบ", "Create, print, scan, auto-grade & design answer sheets") },
       ],
     },
     {
@@ -180,7 +180,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
       label: L("งานอนามัยและคัดกรองนักเรียน", "Student Health & Screening"),
       icon: Heart,
 
-      roles: ["admin", "director", "teacher"],
+      roles: ["admin", "director", "teacher", "student", "parent"],
       items: [
         { title: L("งานอนามัยและคัดกรองนักเรียน", "Student Health & Screening"), url: "/dashboard/hub/student-health", icon: Heart, roles: ["admin", "director", "teacher"], desc: L("สุขภาพ วัคซีน คัดกรอง SDQ เยี่ยมบ้าน", "Health, vaccine, screening, SDQ, visits") },
       ],
@@ -283,9 +283,9 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
       label: L("การใช้ห้องเรียนพิเศษ", "Special Rooms"),
       icon: DoorOpen,
 
-      roles: ["admin", "director", "teacher"],
+      roles: ["admin", "director", "teacher", "student"],
       items: [
-        { title: L("จองห้องและตารางการใช้งาน", "Book & Schedule"), url: "/dashboard/academic/learning-center", icon: CalendarDays, roles: ["admin", "director", "teacher"], desc: L("จองห้องพิเศษและดูตารางการใช้", "Reserve rooms & view schedules") },
+        { title: L("จองห้องและตารางการใช้งาน", "Book & Schedule"), url: "/dashboard/academic/learning-center", icon: CalendarDays, roles: ["admin", "director", "teacher", "student"], desc: L("จองห้องพิเศษและดูตารางการใช้", "Reserve rooms & view schedules") },
         { title: L("จัดการห้องพิเศษ", "Manage Rooms"), url: "/dashboard/admin/special-rooms", icon: SettingsIcon, roles: ["admin", "director"], desc: L("เพิ่ม/แก้ไขห้องพิเศษ", "Add/edit special rooms") },
       ],
     },
@@ -318,7 +318,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
 
   const staff: AppRole[] = ["admin", "director", "teacher"];
   const management: AppRole[] = ["admin", "director"];
-  const task = (title: string, path: string, icon: NavigationItem["icon"], roles = staff): NavigationItem => ({ title, url: `/dashboard/${path}`, icon, roles });
+  const task = (title: string, path: string, icon: NavigationItem["icon"], roles = staff, hideForObserver = false): NavigationItem => ({ title, url: `/dashboard/${path}`, icon, roles, ...(hideForObserver ? { hideForObserver: true } : {}) });
   const replaceTasks = (key: string, items: NavigationItem[]) => {
     const department = departments.find(d => d.key === key);
     if (department) department.items = items;
@@ -331,7 +331,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
     task(L("ประเมิน วPA / DPA", "PA / DPA evaluation"), "hr/evaluation", Award),
     task(L("ประเมินบุคลากร (DISC/สุขภาพจิต)", "Personnel assessment"), "hr/assessment", Heart),
     task(L("แผนพัฒนาตนเอง ID Plan", "ID Plan"), "hr/id-plan", BookOpenCheck),
-    task(L("เงินเดือนและสวัสดิการ", "Salary & benefits"), "hr/salary", DollarSign, management),
+    task(L("เงินเดือนและสวัสดิการ", "Salary & benefits"), "hr/salary", DollarSign, management, true),
     task(L("สิทธิ์และยอดวันลา", "Leave balance"), "hr/leave-balance", CalendarDays),
     task(L("ครูเวรประจำวัน", "Teacher duty"), "admin/duty-teachers", ShieldCheck, management),
   ]);
@@ -345,14 +345,14 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
   replaceTasks("office_docs", [
     task(L("หนังสือราชการรับ–ส่ง", "Official correspondence"), "admin/document", FileText),
     task(L("แบบฟอร์มอิเล็กทรอนิกส์", "Electronic forms"), "admin/eform", ClipboardList),
-    task(L("แม่แบบแบบฟอร์ม", "Form templates"), "admin/eform-templates", Layers, management),
-    task(L("แม่แบบและกรอกเอกสาร PDF", "PDF documents"), "admin/document-templates", FileText, management),
+    task(L("แม่แบบแบบฟอร์ม", "Form templates"), "admin/eform-templates", Layers, management, true),
+    task(L("แม่แบบและกรอกเอกสาร PDF", "PDF documents"), "admin/document-templates", FileText, management, true),
     task(L("ข่าวและประกาศโรงเรียน", "School announcements"), "admin/news", Megaphone),
     task(L("แจ้งเหตุฉุกเฉิน", "Emergency broadcast"), "admin/emergency", Bell),
     task(L("ศูนย์งานพิมพ์", "Print center"), "admin/print-center", IdCard),
   ]);
   replaceTasks("student_health", [
-    task(L("น้ำหนัก ส่วนสูง และสุขภาพ", "Growth & health"), "student/health-trend", Heart),
+    task(L("น้ำหนัก ส่วนสูง และสุขภาพ", "Growth & health"), "student/health-trend", Heart, ["admin", "director", "teacher", "student", "parent"]),
     task(L("บันทึกวัคซีน", "Vaccinations"), "admin/vaccine", ClipboardCheck),
     task(L("คัดกรองนักเรียน", "Student screening"), "student/screening", Activity),
     task(L("แบบประเมิน SDQ", "SDQ assessment"), "student/sdq", ClipboardList),
@@ -371,7 +371,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
   const systemTasks = departments.find(d => d.key === "admin_system");
   if (systemTasks) systemTasks.items.push(
     task(L("จัดการฝ่ายงาน", "Department management"), "admin/departments", Users, management),
-    task(L("จัดการสิทธิ์การใช้งาน", "Permission management"), "admin/permissions", ShieldCheck, management),
+    task(L("จัดการสิทธิ์การใช้งาน", "Permission management"), "admin/permissions", ShieldCheck, management, true),
     task(L("จัดการการแจ้งเตือน", "Notification management"), "admin/notifications", Bell, management),
     task(L("ประวัติการใช้งานระบบ", "Audit log"), "admin/audit-log", History, management),
   );
@@ -391,7 +391,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
       { key: "academic_submissions", label: L("งานส่งฝ่ายวิชาการ", "Academic submissions"), icon: ClipboardCheck, roles: ["admin", "director", "teacher"], items: groups("academic_teaching").flatMap(g => g.items).filter(i => ["/dashboard/academic/lesson-plans", "/dashboard/academic/logbook"].includes(i.url)) },
     ] },
     { key: "teaching", label: L("งานเรียนและการสอน", "Learning & teaching"), icon: BookOpenCheck, groups: [
-      group("learning", L("งานเรียนและงานสอน", "Learning & teaching"), BookOpen, ["/dashboard/academic/schedule", "/dashboard/academic/calendar", "/dashboard/homework", "/dashboard/padlet"]),
+      group("learning", L("งานเรียนและงานสอน", "Learning & teaching"), BookOpen, ["/dashboard/academic/schedule", "/dashboard/student/grades", "/dashboard/academic/calendar", "/dashboard/homework", "/dashboard/padlet"]),
       { key: "teaching_overview", label: L("งานสอน", "Teaching"), icon: Sparkles, roles: ["admin", "director", "teacher"], items: groups("academic_teaching").flatMap(g => g.items).filter(i => i.url === "/dashboard/academic/teaching-hub") },
       ...groups("academic_learn", "services_ar"),
       { key: "curriculum", label: L("หลักสูตรและห้องเรียน", "Curriculum & classrooms"), icon: SettingsIcon, items: groups("academic_manage").flatMap(g => g.items).filter(i => i.url === "/dashboard/academic/management") },
@@ -422,7 +422,7 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
       return [
         mk("sys_school", L("1. ข้อมูลโรงเรียนและภาคเรียน", "1. School & terms"), SettingsIcon, [
           pick("/dashboard/admin/school-settings", L("ตั้งค่าโรงเรียน ปีการศึกษา และวันเปิด-ปิดภาคเรียน", "School, year & term dates"), L("ชื่อโรงเรียน ระดับชั้น ภาคเรียน และเปิด/ปิดเมนู", "Name, grades, terms, menus")),
-          [{ title: L("เปิด/ปิดโมดูลของระบบ", "Turn modules on/off"), url: "/dashboard/admin/modules", icon: SettingsIcon, roles: ["admin", "director"], desc: L("เลือกว่าเมนูไหนจะเปิดใช้ในโรงเรียน", "Choose which features are enabled") }],
+          [{ title: L("เปิด/ปิดโมดูลของระบบ", "Turn modules on/off"), url: "/dashboard/admin/modules", icon: SettingsIcon, roles: ["admin", "director"], hideForObserver: true, desc: L("เลือกว่าเมนูไหนจะเปิดใช้ในโรงเรียน", "Choose which features are enabled") }],
           pick("/dashboard/admin/cms", L("แก้ไขหน้าเว็บไซต์โรงเรียน", "Edit school website"), L("ข่าว รูป และเนื้อหาที่คนภายนอกเห็น", "Public content")),
         ]),
         mk("sys_users", L("2. ผู้ใช้และสิทธิ์", "2. Users & permissions"), UserCog, [
@@ -476,9 +476,9 @@ export function buildWorkAreas(lang = "th"): WorkArea[] {
     }) })) };
   });
 }
-export function visibleWorkAreas(areas: WorkArea[], role: AppRole | null, isEnabled: (key?: string | null) => boolean): WorkArea[] {
+export function visibleWorkAreas(areas: WorkArea[], role: AppRole | null, isEnabled: (key?: string | null) => boolean, isObserver = false): WorkArea[] {
   if (!role) return [];
-  return areas.map(area => ({ ...area, groups: area.groups.filter(g => !g.roles || g.roles.includes(role)).map(g => ({ ...g, items: g.items.filter(i => (!i.roles || i.roles.includes(role)) && isEnabled(i.moduleKey ?? getModuleKeyForPath(i.url.split("?")[0]))) })).filter(g => g.items.length) })).filter(a => a.groups.length);
+  return areas.map(area => ({ ...area, groups: area.groups.filter(g => !g.roles || g.roles.includes(role)).map(g => ({ ...g, items: g.items.filter(i => !(i.hideForObserver && isObserver) && (!i.roles || i.roles.includes(role)) && isEnabled(i.moduleKey ?? getModuleKeyForPath(i.url.split("?")[0]))) })).filter(g => g.items.length) })).filter(a => a.groups.length);
 }
 export function findWorkArea(areas: WorkArea[], pathname: string): WorkArea | undefined {
   return areas.find(a => areaUrl(a.key) === pathname) ?? areas.find(a => a.groups.some(g => g.items.some(i => i.url.split("?")[0] === pathname))) ?? areas.find(a => a.groups.some(g => g.items.some(i => pathname.startsWith(i.url.split("?")[0] + "/"))));
@@ -486,7 +486,7 @@ export function findWorkArea(areas: WorkArea[], pathname: string): WorkArea | un
 export function dailyNavigationItems(visibleAreas: WorkArea[]): NavigationItem[] {
   const urls = [
     "/dashboard/hr/time-clock", "/dashboard/hr/daily-work-log", "/dashboard/student/face-scan",
-    "/dashboard/student/attendance", "/dashboard/academic/schedule",
+    "/dashboard/student/attendance", "/dashboard/academic/schedule", "/dashboard/student/grades",
     "/dashboard/homework", "/dashboard/padlet", "/dashboard/student/behavior",
     "/dashboard/student/leave", "/dashboard/hr/leave",
     "/dashboard/admin/staff-tasks", "/dashboard/academic/calendar",

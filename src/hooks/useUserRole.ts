@@ -102,6 +102,7 @@ export function useUserRole() {
         .select("academic_year, semester")
         .eq("teacher_id", personnel.id)
         .order("academic_year", { ascending: false })
+        .order("semester", { ascending: false })
         .limit(1);
       const term = latest?.[0];
       if (!term) return false;

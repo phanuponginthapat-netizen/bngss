@@ -45,25 +45,30 @@ const getPersonnelFullName = (person: any) =>
 
 const SchedulePage = () => {
   const { lang } = useLanguage();
-  const { isAdmin: _rawAdmin, isDirector, isTeacher, isStudent, isParent, userId } = useUserRole();
-  const isAdmin = _rawAdmin || isDirector;
+  const { isAdmin: _rawAdmin, isDirector, isTeacher, isStudent, isParent, isObserver, userId } = useUserRole();
+  const isAdmin = (_rawAdmin || isDirector) && !isObserver;
   const qc = useQueryClient();
   const { currentSemester, currentAcademicYear, isLoading: calendarLoading, isReady: calendarReady, error: calendarError } = useAcademicYear();
   const scheduleYear = currentAcademicYear - 543;
   const semesterChosen = useRef(false);
   const [viewMode, setViewMode] = useState<"classroom" | "mySchedule">(isTeacher ? "mySchedule" : "classroom");
   const [filterClass, setFilterClass] = useState("");
+  const [selectedChildId, setSelectedChildId] = useState("");
 
   // Parent: resolve linked children
   const { children: parentChildren } = useParentChildren();
+  const activeParentChild = useMemo(() => {
+    if (!isParent) return null;
+    return parentChildren.find((c) => c.id === selectedChildId) ?? parentChildren[0] ?? null;
+  }, [isParent, parentChildren, selectedChildId]);
 
-  // For students: find their classroom by auth_user_id. Parents use first linked child.
+  // For students: find their classroom by auth_user_id. Parents use selected linked child.
   const { data: myStudentRecord, ...myStudentRecordRead } = useQuery({
-    queryKey: ["my_student_classroom", userId, isParent, parentChildren?.[0]?.id],
+    queryKey: ["my_student_classroom", userId, isParent, activeParentChild?.id],
     enabled: !!userId && (isStudent || isParent),
     queryFn: async () => {
       if (isParent) {
-        return parentChildren?.[0] ? { id: parentChildren[0].id, classroom_id: parentChildren[0].classroom_id } : null;
+        return activeParentChild ? { id: activeParentChild.id, classroom_id: activeParentChild.classroom_id } : null;
       }
       const { data, error } = await supabase
         .from("students")
@@ -76,9 +81,9 @@ const SchedulePage = () => {
   });
 
   useEffect(() => {
-    if ((isStudent || isParent) && myStudentRecord?.classroom_id) {
+    if (isStudent || isParent) {
       setViewMode("classroom");
-      setFilterClass(myStudentRecord.classroom_id);
+      setFilterClass(myStudentRecord?.classroom_id || "");
     }
   }, [isStudent, isParent, myStudentRecord]);
   const [selectedTeacherName, setSelectedTeacherName] = useState<string>("");
@@ -896,6 +901,20 @@ const SchedulePage = () => {
                     </SelectItem>
                   );
                 })}
+              </SelectContent>
+            </Select>
+          )}
+          {isParent && parentChildren.length > 1 && (
+            <Select value={activeParentChild?.id || ""} onValueChange={setSelectedChildId}>
+              <SelectTrigger className="w-[220px]">
+                <SelectValue placeholder={lang === "th" ? "เลือกบุตรหลาน" : "Select child"} />
+              </SelectTrigger>
+              <SelectContent>
+                {parentChildren.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.prefix || ""}{c.first_name} {c.last_name} ({c.student_code})
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           )}

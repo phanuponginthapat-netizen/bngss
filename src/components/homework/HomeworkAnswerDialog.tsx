@@ -24,6 +24,7 @@ import { saveErrorMessage } from "@/lib/saveError";
 import { hasWorksheetAnswer } from "@/lib/worksheetGrading";
 import { worksheetNotice } from "@/lib/worksheetNotifications";
 import { familyHomeworkScore, familyHomeworkLabels, familyHomeworkStatus } from "@/lib/homeworkFamilyStatus";
+import { clearDriveSignedUrlCache } from "@/lib/driveFirstStorage";
 
 interface Props {
   open: boolean;
@@ -123,7 +124,32 @@ export function HomeworkAnswerDialog({ open, onOpenChange, assignmentId, student
       return submissionId;
     }
     const { data, error } = await supabase.from("homework_submissions" as any).insert(payload).select("id").single();
-    if (error) throw error;
+    if (error) {
+      if ((error as any)?.code === "23505") {
+        const { data: existing, error: fetchError } = await supabase
+          .from("homework_submissions" as any)
+          .select("id,status")
+          .eq("assignment_id", assignmentId)
+          .eq("student_id", studentId)
+          .maybeSingle();
+        if (fetchError) throw fetchError;
+        if ((existing as any)?.id) {
+          if ((existing as any).status === "submitted" || (existing as any).status === "graded") {
+            throw new Error("งานนี้ถูกส่งหรือตรวจแล้ว กรุณาโหลดใหม่");
+          }
+          const { error: updateErr } = await supabase
+            .from("homework_submissions" as any)
+            .update(payload)
+            .eq("id", (existing as any).id)
+            .select("id")
+            .single();
+          if (updateErr) throw updateErr;
+          setSubmissionId((existing as any).id);
+          return (existing as any).id as string;
+        }
+      }
+      throw error;
+    }
     setSubmissionId((data as any).id);
     return (data as any).id as string;
   };
@@ -144,21 +170,32 @@ export function HomeworkAnswerDialog({ open, onOpenChange, assignmentId, student
     }
     if (!isPdfMode) {
       for (const f of fields) {
-        if (f.required && (answers[f.key] === undefined || answers[f.key] === null || answers[f.key] === false || String(answers[f.key]).trim() === "")) { toast.error(`กรอก "${f.label}" ก่อนส่ง`); return; }
+        if (f.required && f.type !== "autofill" && (answers[f.key] === undefined || answers[f.key] === null || answers[f.key] === false || String(answers[f.key]).trim() === "")) { toast.error(`กรอก "${f.label}" ก่อนส่ง`); return; }
       }
     }
     setSubmitting(true);
     try {
       await upsert("submitted");
       setStatus("submitted");
-      // notify teacher
-      if (assignment?.created_by) {
+    } catch (e: any) {
+      toast.error(saveErrorMessage(e));
+      setSubmitting(false);
+      return;
+    }
+    setSubmitting(false);
+    toast.success("ส่งงานสำเร็จ");
+    qc.invalidateQueries({ queryKey: ["hw-submissions"] });
+    onOpenChange(false);
+
+    // Notify teacher outside submit error path so a notification outage never masks a confirmed submission.
+    if (assignment?.created_by) {
+      try {
         await notify(worksheetNotice("submitted", assignmentId || assignment.id, assignment.title, [assignment.created_by], `มีนักเรียนส่งใบงานใหม่`));
+      } catch (e) {
+        console.warn("worksheet submit notify failed", e);
+        toast.warning("ส่งงานสำเร็จแล้ว แต่ส่งแจ้งเตือนครูไม่สำเร็จ");
       }
-      toast.success("ส่งงานสำเร็จ");
-      qc.invalidateQueries({ queryKey: ["hw-submissions"] });
-      onOpenChange(false);
-    } catch (e: any) { toast.error(saveErrorMessage(e)); } finally { setSubmitting(false); }
+    }
   };
 
   const uploadFile = async (file: File) => {
@@ -200,6 +237,11 @@ export function HomeworkAnswerDialog({ open, onOpenChange, assignmentId, student
               pdfSignedUrl ? (
                 <PdfWorksheetPlayer
                   pdfUrl={pdfSignedUrl}
+                  pdfPath={assignment?.pdf_path}
+                  onRetryPdf={() => {
+                    if (assignment?.pdf_path) clearDriveSignedUrlCache("homework-files", assignment.pdf_path);
+                    setRetryLoad(v => v + 1);
+                  }}
                   fields={worksheetFields}
                   answers={answers}
                   onAnswersChange={setAnswers}
@@ -228,7 +270,7 @@ export function HomeworkAnswerDialog({ open, onOpenChange, assignmentId, student
                     <h3 className="font-semibold text-sm">ช่องตอบ</h3>
                     {fields.map((f) => (
                       <div key={f.key} className="space-y-1">
-                        <Label className="text-sm">{f.label}{f.required && <span className="text-destructive"> *</span>}</Label>
+                        <Label className="text-sm">{f.label || f.key}{f.required && f.type !== "autofill" && <span className="text-destructive"> *</span>}</Label>
                         {f.type === "textarea" ? (
                           <Textarea disabled={readOnly} value={answers[f.key] ?? ""} onChange={(e) => setAnswers(a => ({ ...a, [f.key]: e.target.value }))} rows={3} />
                         ) : f.type === "date" ? (
@@ -256,8 +298,20 @@ export function HomeworkAnswerDialog({ open, onOpenChange, assignmentId, student
                             <Checkbox checked={!!answers[f.key]} disabled={readOnly} onCheckedChange={(c) => setAnswers(a => ({ ...a, [f.key]: !!c }))} />
                             <span className="text-sm">{f.placeholder || "เลือก"}</span>
                           </div>
+                        ) : f.type === "signature" ? (
+                          <Input
+                            disabled={readOnly}
+                            value={answers[f.key] ?? ""}
+                            placeholder={f.placeholder || "พิมพ์ชื่อ-นามสกุลเพื่อลงนาม"}
+                            aria-label={f.label || "ลายมือชื่อ"}
+                            onChange={(e) => setAnswers(a => ({ ...a, [f.key]: e.target.value }))}
+                          />
+                        ) : f.type === "autofill" ? (
+                          <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                            {answers[f.key] || f.defaultValue || f.placeholder || (f.autofillSource ? `ข้อมูลอัตโนมัติ (${f.autofillSource})` : "ข้อมูลอัตโนมัติ")}
+                          </div>
                         ) : (
-                          <Input disabled={readOnly} value={answers[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setAnswers(a => ({ ...a, [f.key]: e.target.value }))} />
+                          <Input disabled={readOnly} value={answers[f.key] ?? ""} placeholder={f.placeholder || f.label} aria-label={f.label || f.key} onChange={(e) => setAnswers(a => ({ ...a, [f.key]: e.target.value }))} />
                         )}
                       </div>
                     ))}
